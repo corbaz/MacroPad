@@ -20,3 +20,6 @@ desktop.ini
 
 # Local user data
 *.local.toml
+
+# Local tooling caches
+.atl/
