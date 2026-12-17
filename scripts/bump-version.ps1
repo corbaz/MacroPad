@@ -42,7 +42,7 @@ function Set-VersionInFile {
     [System.IO.File]::WriteAllText($fullPath, $updated, [System.Text.UTF8Encoding]::new($false))
 }
 
-[System.IO.File]::WriteAllText((Join-Path $root 'VERSION'), "$version`n", [System.Text.UTF8Encoding]::new($false))
+[System.IO.File]::WriteAllText((Join-Path $root 'VERSION'), "$version", [System.Text.UTF8Encoding]::new($false))
 
 if (Test-Path (Join-Path $root 'src-tauri/Cargo.toml')) {
     Set-VersionInFile 'src-tauri/Cargo.toml' '(?m)^version\s*=\s*"\d+\.\d+\.\d+"'

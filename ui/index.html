@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MacroPad</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main class="deck" id="deck">
+      <header class="brand">
+        <span class="brand-mark"></span>
+        <span>MacroPad</span>
+      </header>
+
+      <section class="screen" id="screen" aria-live="polite">
+        <div class="screen-cell screen-output">
+          <svg class="screen-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4z" />
+          </svg>
+          <span id="output-name" class="screen-text">No output</span>
+        </div>
+        <div class="screen-cell screen-volume">
+          <div class="meter" id="meter" aria-label="Volume level"></div>
+          <span id="volume-label" class="screen-text">Volume 0/10</span>
+        </div>
+        <div class="screen-cell screen-mute">
+          <span id="mute-label" class="screen-text">Sound on</span>
+        </div>
+      </section>
+
+      <section class="body" id="body"></section>
+
+      <nav class="tabs" id="tabs" aria-label="Panels"></nav>
+
+      <footer class="footer">
+        <span id="footer-hint">Click a key to run it. Drop a desktop shortcut onto an empty key.</span>
+        <span class="version" id="version"></span>
+      </footer>
+    </main>
+
+    <div class="toast" id="toast" role="status"></div>
+
+    <script src="app.js"></script>
+  </body>
+</html>
