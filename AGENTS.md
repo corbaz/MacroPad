@@ -38,6 +38,10 @@ The version is the build time in Argentina (UTC-3), formatted `yyyy.MMdd.HHmm`
   hand-edit a version.
 - The number must be visible in the running app: the panel footer, the tray
   tooltip and `macropad --version`.
+- Cargo and Tauri need a semantic version, which forbids leading zeros. The
+  script writes the same numbers without them (`2026.0105.0703` becomes
+  `2026.105.703`) into `Cargo.toml` and `tauri.conf.json`. Only `VERSION` holds
+  the format above.
 - The owner checks this number to know which build is under test.
 
 ## Tabs

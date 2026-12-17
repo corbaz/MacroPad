@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "MacroPad",
-  "version": "2026.1217.0703",
+  "version": "2026.1217.704",
   "identifier": "com.corbaz.macropad",
   "build": {
     "frontendDist": "../ui"

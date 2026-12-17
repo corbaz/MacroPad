@@ -9,8 +9,10 @@
     its own build number.
 
     The VERSION file is the single source of truth. The Rust app embeds it at
-    compile time; Cargo.toml and tauri.conf.json are kept in sync so the
-    bundled installers report the same number.
+    compile time. Cargo and Tauri require a semantic version, which forbids
+    leading zeros, so they receive the same numbers without them: version
+    2026.0105.0703 is written to them as 2026.105.703. Both forms sort in
+    build order.
 #>
 [CmdletBinding()]
 param(
@@ -30,6 +32,9 @@ if ($DryRun) {
     return
 }
 
+# Semantic version for Cargo and Tauri: same numbers, no leading zeros.
+$semver = '{0}.{1}.{2}' -f $argentinaNow.ToString('yyyy'), [int]$argentinaNow.ToString('MMdd'), [int]$argentinaNow.ToString('HHmm')
+
 function Set-VersionInFile {
     param([string]$Path, [string]$Pattern)
 
@@ -38,7 +43,7 @@ function Set-VersionInFile {
     if ($content -notmatch $Pattern) {
         throw "No version field matching '$Pattern' was found in $Path"
     }
-    $updated = [regex]::Replace($content, $Pattern, { param($m) $m.Value -replace '\d+\.\d+\.\d+', $version }, 1)
+    $updated = [regex]::Replace($content, $Pattern, { param($m) $m.Value -replace '\d+\.\d+\.\d+', $semver }, 1)
     [System.IO.File]::WriteAllText($fullPath, $updated, [System.Text.UTF8Encoding]::new($false))
 }
 
