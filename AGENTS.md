@@ -78,13 +78,14 @@ PNG files next to it under `icons/`.
 | Rust tests (this OS)     | `cargo test --manifest-path src-tauri/Cargo.toml` |
 | Run the app in dev       | `cargo tauri dev`                         |
 | Build the installer      | `cargo tauri build`                       |
+| Build the Mac app        | `./scripts/build-mac.sh` (on the Mac)     |
 
 ## Optional tools
 
 | Tool | Used for | Where it is looked for |
 | ---- | -------- | ---------------------- |
-| VB-Cable | Audio enhancer (the system sound is routed through it) | Installed audio device "CABLE Input" |
-| FFmpeg | Screen video recording | `PATH`, then `C:\FFmpeg\bin` |
+| VB-Cable (Windows) / BlackHole 2ch (macOS) | Audio enhancer (the system sound is routed through it) | Installed audio device "CABLE Input" / "BlackHole 2ch" |
+| FFmpeg | Screen video recording | `PATH`, then `C:\FFmpeg\bin`, `/opt/homebrew/bin`, `/usr/local/bin` |
 
 Without them the matching feature reports an error; the rest of the app works.
 
@@ -96,6 +97,13 @@ macOS builds can only be produced on the Mac, so after pushing:
 ```sh
 ssh mac 'cd ~/www/MacroPad && git pull && cargo test --manifest-path src-tauri/Cargo.toml'
 ```
+
+`scripts/build-mac.sh` signs the app with the local "MacroPad Local"
+certificate (keychain `~/Library/Keychains/macropad-signing.keychain-db`, its
+password in `~/.macropad-signing-password`, both only on the Mac). A stable
+signature keeps the Screen & System Audio Recording permission between builds;
+an ad-hoc signature changes every build and macOS asks again. `Info.plist`
+declares the microphone and system-audio usage that recordings need.
 
 ## Status
 

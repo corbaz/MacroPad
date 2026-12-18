@@ -1,9 +1,10 @@
 //! Sound captured for recordings: the microphone, and what an output is playing
-//! (WASAPI loopback), mixed together so a recording holds both the voice and
-//! the sound that was heard.
+//! (loopback), mixed together so a recording holds both the voice and the sound
+//! that was heard.
 //!
-//! cpal talks to WASAPI on Windows and CoreAudio on macOS. macOS cannot capture
-//! an output this way, so recordings there hold the microphone only.
+//! cpal talks to WASAPI on Windows and CoreAudio on macOS. On macOS (14.2 and
+//! later) capturing an output goes through a system audio tap, which needs the
+//! usage descriptions in `Info.plist` and the owner's permission.
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::io::{Error, ErrorKind};
@@ -737,5 +738,26 @@ mod remix {
         let voice = read(&dir.join("macropad-last-voice.wav"));
         let mixed = mix(Some(played), Some(voice)).unwrap();
         std::fs::write(dir.join("macropad-remix.wav"), crate::platform::screen::wav(&mixed.samples, mixed.rate, mixed.channels)).unwrap();
+    }
+}
+
+/// Real-device check: plays a chime on the default output while capturing
+/// that output, and reports how loud the captured sound was.
+#[cfg(test)]
+mod real_devices {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn captures_what_the_default_output_plays() {
+        let device = cpal::default_host().default_output_device().expect("no output");
+        let name = device.description().map(|d| d.name().to_string()).unwrap_or_default();
+        let capture = Capture::start(Source::Output(String::new(), name.clone())).expect("capture did not start");
+        std::thread::sleep(Duration::from_millis(300));
+        crate::platform::sound_test::play_on_output("", &name).expect("chime did not play");
+        let sound = capture.finish();
+        let level = active_rms(&sound.samples);
+        eprintln!("{name}: {} samples at {} Hz x{}, level {level}", sound.samples.len(), sound.rate, sound.channels);
+        assert!(level > 1e-4, "the output was captured as silence");
     }
 }

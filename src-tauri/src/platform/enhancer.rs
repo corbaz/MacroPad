@@ -1,9 +1,10 @@
 //! Runs the audio enhancer: takes the sound the system plays into the virtual
 //! cable, processes it and plays it on the chosen device.
 //!
-//! The system's default output is set to the cable's input ("CABLE Input"); the
-//! cable hands the same sound to its recording side ("CABLE Output"), which is
-//! captured here.
+//! The system's default output is set to the cable's playback side; the cable
+//! hands the same sound to its recording side, which is captured here. The
+//! cable is VB-Cable on Windows ("CABLE Input" and "CABLE Output") and
+//! BlackHole on macOS (one device, "BlackHole 2ch", for both sides).
 
 use crate::dsp::{Processor, Settings};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -14,9 +15,20 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
 /// Name the virtual cable gives its playback device, which becomes the system default.
+#[cfg(not(target_os = "macos"))]
 pub const CABLE_PLAYBACK: &str = "CABLE Input";
+#[cfg(target_os = "macos")]
+pub const CABLE_PLAYBACK: &str = "BlackHole";
 /// Name of the cable's recording side, where the system sound comes out.
+#[cfg(not(target_os = "macos"))]
 pub const CABLE_RECORDING: &str = "CABLE Output";
+#[cfg(target_os = "macos")]
+pub const CABLE_RECORDING: &str = "BlackHole";
+/// The cable to install, named in errors.
+#[cfg(not(target_os = "macos"))]
+pub const CABLE_PRODUCT: &str = "VB-Cable";
+#[cfg(target_os = "macos")]
+pub const CABLE_PRODUCT: &str = "BlackHole 2ch";
 
 /// Sound kept waiting between capture and playback, in seconds. Less risks
 /// gaps, more adds delay.
@@ -93,7 +105,7 @@ fn run(id: &str, name: &str, settings: Arc<Mutex<Settings>>, generation: Arc<Ato
         .input_devices()
         .map_err(|e| io_err("could not list recording devices", e))?
         .find(|device| name_of(device).contains(CABLE_RECORDING))
-        .ok_or_else(|| Error::new(ErrorKind::NotFound, "the virtual cable (VB-Cable) is not installed"))?;
+        .ok_or_else(|| Error::new(ErrorKind::NotFound, format!("the virtual cable ({CABLE_PRODUCT}) is not installed")))?;
     let output = find_output(id, name).ok_or_else(|| Error::new(ErrorKind::NotFound, format!("{name} is not available")))?;
 
     let input_config = input.default_input_config().map_err(|e| io_err("the cable has no usable format", e))?;

@@ -65,7 +65,10 @@ body {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 6px 10px;
+  /* The whole strip above the tabs, edge to edge, moves the window. */
+  margin: -18px -22px 4px;
+  padding: 18px 28px 6px;
+  cursor: grab;
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.26em;

@@ -237,7 +237,8 @@ function testButton(group, device) {
 }
 
 // One radio button per device; choosing one makes it the system default.
-const isCable = (device) => device.name.startsWith("CABLE In");
+// The virtual cable: VB-Cable on Windows, BlackHole on macOS.
+const isCable = (device) => device.name.startsWith("CABLE In") || device.name.startsWith("BlackHole");
 
 const PRESET_LABELS = {
   flat: "Plano",
@@ -269,7 +270,7 @@ function renderEnhancer() {
   power.disabled = !info.available;
   power.title = info.available
     ? "Procesa todo el sonido del sistema: amplificación, ecualizador y balance. Agrega unos milisegundos de demora."
-    : "Necesita instalado el cable de audio virtual gratuito VB-Cable";
+    : "Necesita instalado un cable de audio virtual gratuito: VB-Cable en Windows, BlackHole 2ch en Mac";
   // Turning it on keeps the sound on the output chosen in the list.
   power.addEventListener("click", () => {
     if (settings.enabled) return apply({ enabled: false });
@@ -1121,19 +1122,12 @@ function listenToDrops() {
     }
   };
 
-  // Windows: the panel's own drop target (files and browser links).
+  // Files, shortcuts and browser links, on Windows and macOS alike.
   listen("pad://drop", (event) => {
     const step = event.payload;
     if (step.kind === "over") hover(step.x, step.y);
     if (step.kind === "leave") clearDropTargets();
     if (step.kind === "drop") drop(step.x, step.y, step.paths, step.url);
-  });
-  // macOS: Tauri's drop handler (files).
-  listen("tauri://drag-over", (event) => hover(event.payload.position.x, event.payload.position.y));
-  listen("tauri://drag-leave", clearDropTargets);
-  listen("tauri://drag-drop", (event) => {
-    const { x, y } = event.payload.position;
-    drop(x, y, event.payload.paths, null);
   });
 }
 
@@ -1562,3 +1556,10 @@ async function start() {
 }
 
 start().catch((error) => show(String(error), true));
+
+// A double click on the title strip would maximize the fixed-size panel; only dragging is wanted.
+for (const type of ["mousedown", "mouseup"]) {
+  document.querySelector(".brand").addEventListener(type, (event) => {
+    if (event.detail > 1) event.stopPropagation();
+  });
+}

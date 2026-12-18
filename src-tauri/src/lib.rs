@@ -523,8 +523,10 @@ mod tests {
 
     #[test]
     fn the_enhancer_routes_through_the_cable_to_the_real_output() {
+        // "CABLE Input (VB-Audio Virtual Cable)" on Windows, "BlackHole 2ch" on macOS.
+        let cable_name = format!("{} (virtual cable)", platform::enhancer::CABLE_PLAYBACK);
         let outputs = [
-            device("cable", "CABLE Input (VB-Audio Virtual Cable)", false),
+            device("cable", &cable_name, false),
             device("headset", "Altavoces (G432 Gaming Headset)", true),
             device("tv", "Beyond TV", false),
         ];
@@ -534,7 +536,7 @@ mod tests {
         settings.output = "tv".into();
         assert_eq!(route(&outputs, &settings).unwrap().output.id, "tv");
         // The cable itself is never the destination.
-        let only_cable = [device("cable", "CABLE Input (VB-Audio Virtual Cable)", true)];
+        let only_cable = [device("cable", &cable_name, true)];
         assert!(route(&only_cable, &crate::dsp::Settings::default()).is_err());
         assert!(route(&outputs[1..], &settings).is_err());
     }
@@ -765,7 +767,7 @@ fn route(outputs: &[AudioDevice], settings: &crate::dsp::Settings) -> Result<Rou
     let cable = outputs
         .iter()
         .find(|device| is_cable(device))
-        .ok_or_else(|| "the virtual cable (VB-Cable) is not installed".to_string())?;
+        .ok_or_else(|| format!("the virtual cable ({}) is not installed", platform::enhancer::CABLE_PRODUCT))?;
     let output = outputs
         .iter()
         .find(|device| device.id == settings.output && !is_cable(device))

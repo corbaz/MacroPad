@@ -37,11 +37,64 @@ pub struct Area {
     pub height: u32,
 }
 
+/// The macOS screen recording permission, which FFmpeg inherits from MacroPad.
+#[cfg(target_os = "macos")]
+mod screen_access {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGPreflightScreenCaptureAccess() -> bool;
+        fn CGRequestScreenCaptureAccess() -> bool;
+    }
+
+    /// Whether MacroPad may record the screen. When it may not, macOS is asked
+    /// once to list MacroPad in its settings, where the owner can allow it.
+    pub fn granted() -> bool {
+        unsafe { CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() }
+    }
+}
+
+/// Why FFmpeg stopped at once: its last message, and on macOS the permission
+/// that is usually missing.
+fn failure_message(status: &str, said: &str) -> String {
+    let reason = said.lines().map(str::trim).filter(|line| !line.is_empty()).last().unwrap_or(status);
+    let mut message = format!("FFmpeg could not record the screen: {reason}");
+    if cfg!(target_os = "macos") {
+        message.push_str(". Allow MacroPad in System Settings > Privacy & Security > Screen & System Audio Recording, then open MacroPad again.");
+    }
+    message
+}
+
+/// avfoundation numbers cameras before screens, so the main screen's number
+/// depends on how many cameras there are; FFmpeg's device list tells.
+#[cfg(target_os = "macos")]
+fn main_screen_device() -> usize {
+    let listing = ffmpeg()
+        .and_then(|ffmpeg| Command::new(ffmpeg).args(["-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", ""]).output())
+        .map(|output| String::from_utf8_lossy(&output.stderr).into_owned())
+        .unwrap_or_default();
+    screen_device_in(&listing).unwrap_or(1)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn main_screen_device() -> usize {
+    0
+}
+
+/// The number of "Capture screen 0" in an avfoundation device list.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn screen_device_in(listing: &str) -> Option<usize> {
+    listing.lines().find(|line| line.ends_with("] Capture screen 0")).and_then(|line| {
+        let number = line.trim_end_matches("] Capture screen 0");
+        number.rsplit('[').next()?.parse().ok()
+    })
+}
+
 /// What FFmpeg records from: the whole desktop, or one screen of it, without sound.
 fn screen_input(area: Option<Area>) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
     if cfg!(target_os = "macos") {
-        args.extend(["-f", "avfoundation", "-capture_cursor", "1", "-framerate", "30", "-i", "1:none"].map(String::from));
+        args.extend(["-f", "avfoundation", "-capture_cursor", "1", "-framerate", "30", "-i"].map(String::from));
+        args.push(format!("{}:none", main_screen_device()));
         if let Some(area) = area {
             // avfoundation records the main screen; the area is cut from it.
             args.extend(["-filter:v".to_string(), format!("crop={}:{}:{}:{}", area.width, area.height, area.x.max(0), area.y.max(0))]);
@@ -110,8 +163,20 @@ impl ScreenRecorder {
     /// only `area`. The sound is the microphone mixed with what the `outputs`
     /// (id and name) play; without any, the video is silent.
     pub fn start(path: &Path, area: Option<Area>, outputs: &[(&str, &str)]) -> std::io::Result<Self> {
+        // Without the permission FFmpeg waits forever instead of failing.
+        #[cfg(target_os = "macos")]
+        if !screen_access::granted() {
+            return Err(Error::new(
+                ErrorKind::PermissionDenied,
+                "macOS has not let MacroPad record the screen yet. Allow it in System Settings > Privacy & Security > Screen & System Audio Recording, then open MacroPad again.",
+            ));
+        }
         let video = path.with_extension("video.mp4");
+        // FFmpeg's own messages say why the screen could not be opened.
+        let log_path = path.with_extension("ffmpeg.log");
+        let log = std::fs::File::create(&log_path).map_err(|e| io_err("could not start FFmpeg", e))?;
         let mut child = ffmpeg_command()?
+            .stderr(log)
             .args(screen_input(area))
             // Even sizes and yuv420p keep the video playable everywhere.
             .args(["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p"])
@@ -123,8 +188,11 @@ impl ScreenRecorder {
         // FFmpeg quits at once when it cannot open the screen.
         std::thread::sleep(Duration::from_millis(400));
         if let Some(status) = child.try_wait().map_err(|e| io_err("FFmpeg", e))? {
-            return Err(Error::new(ErrorKind::Other, format!("FFmpeg could not record the screen ({status})")));
+            let said = std::fs::read_to_string(&log_path).unwrap_or_default();
+            let _ = std::fs::remove_file(&log_path);
+            return Err(Error::new(ErrorKind::Other, failure_message(&status.to_string(), &said)));
         }
+        let _ = std::fs::remove_file(&log_path);
         Ok(ScreenRecorder { child, path: path.to_path_buf(), video, sound })
     }
 
@@ -247,6 +315,25 @@ pub fn capture_region(path: &Path) -> std::io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_main_screen_is_found_after_the_cameras() {
+        let listing = "[AVFoundation indev @ 0x1] AVFoundation video devices:\n\
+            [AVFoundation indev @ 0x1] [0] FaceTime HD Camera\n\
+            [AVFoundation indev @ 0x1] [1] iPhone Camera\n\
+            [AVFoundation indev @ 0x1] [2] Capture screen 0\n\
+            [AVFoundation indev @ 0x1] [3] Capture screen 1\n";
+        assert_eq!(screen_device_in(listing), Some(2));
+        assert_eq!(screen_device_in("no devices"), None);
+    }
+
+    #[test]
+    fn a_failed_start_reports_what_ffmpeg_said() {
+        let message = failure_message("exit status: 1", "\n[avfoundation] Error opening input\nInput/output error\n\n");
+        assert!(message.starts_with("FFmpeg could not record the screen: Input/output error"), "{message}");
+        let silent = failure_message("exit status: 1", "");
+        assert!(silent.starts_with("FFmpeg could not record the screen: exit status: 1"), "{silent}");
+    }
 
     /// Records two seconds of the real screen. Run with `--ignored`.
     #[test]
