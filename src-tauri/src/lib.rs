@@ -1056,6 +1056,11 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building MacroPad")
         .run(|handle, event| {
+            // Clicking the Dock icon (or opening the app again) brings the panel back.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                show(handle);
+            }
             // However the app closes, the system sound must not stay in the cable.
             if let tauri::RunEvent::Exit = event {
                 if let Some(shared) = handle.try_state::<Shared>() {
