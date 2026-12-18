@@ -13,6 +13,8 @@ pub const DROP_EVENT: &str = "pad://drop";
 /// One step of a drag over the panel, in physical pixels from the window corner.
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
+// Only the Windows drop target builds these; macOS uses Tauri's own drop events.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub enum DropEvent {
     Over { x: f64, y: f64 },
     Leave,

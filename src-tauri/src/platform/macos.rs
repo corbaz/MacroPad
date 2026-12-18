@@ -33,7 +33,8 @@ struct AudioBufferList {
 const SCOPE_GLOBAL: u32 = four_cc(b"glob");
 const SCOPE_OUTPUT: u32 = four_cc(b"outp");
 const SCOPE_INPUT: u32 = four_cc(b"inpt");
-const ELEMENT_MAIN: u32 = four_cc(b"main");
+/// `kAudioObjectPropertyElementMain`: the control for the whole device.
+const ELEMENT_MAIN: u32 = 0;
 const PROPERTY_NAME: u32 = four_cc(b"lnam");
 const HARDWARE_DEVICES: u32 = four_cc(b"dev#");
 const HARDWARE_DEFAULT_OUTPUT: u32 = four_cc(b"dOut");
@@ -45,6 +46,10 @@ const DEVICE_STREAM_CONFIGURATION: u32 = four_cc(b"slay");
 
 const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
 
+/// The audio system itself (`kAudioObjectSystemObject`): the object that
+/// holds the device list and the default devices. Object 0 is "unknown".
+const SYSTEM: AudioObjectID = 1;
+
 #[link(name = "CoreAudio", kind = "framework")]
 extern "C" {
     fn AudioObjectGetPropertyData(
@@ -54,6 +59,13 @@ extern "C" {
         qualifier: *const c_void,
         data_size: *mut u32,
         data: *mut c_void,
+    ) -> OSStatus;
+    fn AudioObjectGetPropertyDataSize(
+        object: AudioObjectID,
+        address: *const AudioObjectPropertyAddress,
+        qualifier_size: u32,
+        qualifier: *const c_void,
+        data_size: *mut u32,
     ) -> OSStatus;
     fn AudioObjectSetPropertyData(
         object: AudioObjectID,
@@ -100,7 +112,7 @@ unsafe fn get<T>(object: AudioObjectID, selector: u32, scope: u32, element: u32,
 unsafe fn get_array<T: Copy>(object: AudioObjectID, selector: u32, scope: u32, element: u32, context: &str) -> std::io::Result<Vec<T>> {
     let address = address(selector, scope, element);
     let mut size = 0u32;
-    let status = AudioObjectGetPropertyData(object, &address, 0, std::ptr::null(), &mut size, std::ptr::null_mut());
+    let status = AudioObjectGetPropertyDataSize(object, &address, 0, std::ptr::null(), &mut size);
     if status != 0 {
         return Err(io_err(context, status));
     }
@@ -172,14 +184,32 @@ unsafe fn channels(device: AudioObjectID, scope: u32) -> Option<u32> {
 }
 
 fn default_output() -> std::io::Result<AudioObjectID> {
-    unsafe { get(0, HARDWARE_DEFAULT_OUTPUT, SCOPE_GLOBAL, ELEMENT_MAIN, "no audio output is available") }
+    unsafe { get(SYSTEM, HARDWARE_DEFAULT_OUTPUT, SCOPE_GLOBAL, ELEMENT_MAIN, "no audio output is available") }
 }
 
 /// Devices report one volume per channel; the panel shows their average.
-fn channel_volumes(device: AudioObjectID) -> std::io::Result<Vec<f32>> {
+/// Where a device keeps its volume: one control per channel (1 = left, 2 =
+/// right), or a single control for the whole device, as the built-in
+/// speakers of Apple silicon MacBooks have (no balance there).
+fn volume_elements(device: AudioObjectID) -> std::io::Result<Vec<u32>> {
     let channels = unsafe { output_channels(device) }.ok_or_else(|| io_err("output has no channels", 0))?;
-    (1..=channels)
-        .map(|channel| unsafe { get(device, DEVICE_VOLUME, SCOPE_OUTPUT, channel, "volume unavailable") })
+    let per_channel = unsafe { get::<f32>(device, DEVICE_VOLUME, SCOPE_OUTPUT, 1, "volume unavailable") }.is_ok();
+    Ok(if per_channel { (1..=channels).collect() } else { vec![ELEMENT_MAIN] })
+}
+
+/// Whether the output is muted. CoreAudio keeps mute as a 32-bit number, on
+/// the whole device or, on some devices, on the first channel.
+fn output_muted(device: AudioObjectID) -> std::io::Result<bool> {
+    unsafe { get::<u32>(device, DEVICE_MUTE, SCOPE_OUTPUT, ELEMENT_MAIN, "mute unavailable") }
+        .or_else(|_| unsafe { get::<u32>(device, DEVICE_MUTE, SCOPE_OUTPUT, 1, "mute unavailable") })
+        .map(|value| value != 0)
+}
+
+/// The volume of each channel, or the single volume of the whole device.
+fn channel_volumes(device: AudioObjectID) -> std::io::Result<Vec<f32>> {
+    volume_elements(device)?
+        .into_iter()
+        .map(|element| unsafe { get(device, DEVICE_VOLUME, SCOPE_OUTPUT, element, "volume unavailable") })
         .collect()
 }
 
@@ -188,10 +218,11 @@ fn loudest(values: &[f32]) -> f32 {
     values.iter().copied().fold(0.0, f32::max)
 }
 
-/// Writes every channel volume for a master level and balance (channels 1 and 2 are left and right).
-fn set_channels(device: AudioObjectID, count: usize, master: f32, balance: i8) -> std::io::Result<()> {
+/// Writes every channel volume for a master level and balance (channels 1 and
+/// 2 are left and right; the whole-device control takes the master level).
+fn set_channels(device: AudioObjectID, master: f32, balance: i8) -> std::io::Result<()> {
     let (left, right) = super::channel_levels(master, balance);
-    for channel in 1..=count as u32 {
+    for channel in volume_elements(device)? {
         let level = match channel {
             1 => left,
             2 => right,
@@ -212,9 +243,9 @@ impl SystemAudio for PlatformAudio {
     fn state(&self) -> std::io::Result<AudioState> {
         let default_id = default_output().unwrap_or(0);
         let default_input: AudioObjectID =
-            unsafe { get(0, HARDWARE_DEFAULT_INPUT, SCOPE_GLOBAL, ELEMENT_MAIN, "no input") }.unwrap_or(0);
+            unsafe { get(SYSTEM, HARDWARE_DEFAULT_INPUT, SCOPE_GLOBAL, ELEMENT_MAIN, "no input") }.unwrap_or(0);
         let devices: Vec<AudioObjectID> =
-            unsafe { get_array(0, HARDWARE_DEVICES, SCOPE_GLOBAL, ELEMENT_MAIN, "could not list audio outputs")? };
+            unsafe { get_array(SYSTEM, HARDWARE_DEVICES, SCOPE_GLOBAL, ELEMENT_MAIN, "could not list audio outputs")? };
         let mut outputs = Vec::new();
         let mut inputs = Vec::new();
         for device in devices {
@@ -233,7 +264,7 @@ impl SystemAudio for PlatformAudio {
             (0, false)
         } else {
             let steps = channel_volumes(default_id).map(|volumes| steps_from_scalar(loudest(&volumes))).unwrap_or(0);
-            let muted = unsafe { get(default_id, DEVICE_MUTE, SCOPE_OUTPUT, 1, "mute unavailable") }.unwrap_or(false);
+            let muted = output_muted(default_id).unwrap_or(false);
             (steps, muted)
         };
         let balance = channel_volumes(default_id)
@@ -259,7 +290,7 @@ impl SystemAudio for PlatformAudio {
         let volumes = channel_volumes(device)?;
         // Keep the balance: both stereo channels follow the new volume in proportion.
         let balance = if volumes.len() >= 2 { super::balance_from_levels(volumes[0], volumes[1]) } else { 0 };
-        set_channels(device, volumes.len(), scalar_from_steps(steps), balance)
+        set_channels(device, scalar_from_steps(steps), balance)
     }
 
     fn set_balance(&self, balance: i8) -> std::io::Result<()> {
@@ -268,11 +299,11 @@ impl SystemAudio for PlatformAudio {
         if volumes.len() < 2 {
             return Err(io_err("balance needs a stereo output", 0));
         }
-        set_channels(device, volumes.len(), loudest(&volumes), balance)
+        set_channels(device, loudest(&volumes), balance)
     }
 
     fn set_mic_steps(&self, steps: u8) -> std::io::Result<()> {
-        let device: AudioObjectID = unsafe { get(0, HARDWARE_DEFAULT_INPUT, SCOPE_GLOBAL, ELEMENT_MAIN, "no microphone is available")? };
+        let device: AudioObjectID = unsafe { get(SYSTEM, HARDWARE_DEFAULT_INPUT, SCOPE_GLOBAL, ELEMENT_MAIN, "no microphone is available")? };
         let scalar = scalar_from_steps(steps);
         unsafe { set(device, DEVICE_VOLUME, SCOPE_INPUT, ELEMENT_MAIN, &scalar, "could not set the microphone volume") }
             .or_else(|_| unsafe { set(device, DEVICE_VOLUME, SCOPE_INPUT, 1, &scalar, "could not set the microphone volume") })
@@ -280,17 +311,19 @@ impl SystemAudio for PlatformAudio {
 
     fn set_muted(&self, muted: bool) -> std::io::Result<()> {
         let device = default_output()?;
-        unsafe { set(device, DEVICE_MUTE, SCOPE_OUTPUT, 1, &muted, "could not change mute") }
+        let value = u32::from(muted);
+        unsafe { set(device, DEVICE_MUTE, SCOPE_OUTPUT, ELEMENT_MAIN, &value, "could not change mute") }
+            .or_else(|_| unsafe { set(device, DEVICE_MUTE, SCOPE_OUTPUT, 1, &value, "could not change mute") })
     }
 
     fn set_default_output(&self, id: &str) -> std::io::Result<()> {
         let device: AudioObjectID = id.parse().map_err(|_| Error::new(ErrorKind::InvalidInput, "invalid output device"))?;
-        unsafe { set(0, HARDWARE_DEFAULT_OUTPUT, SCOPE_GLOBAL, ELEMENT_MAIN, &device, "could not change the audio output") }
+        unsafe { set(SYSTEM, HARDWARE_DEFAULT_OUTPUT, SCOPE_GLOBAL, ELEMENT_MAIN, &device, "could not change the audio output") }
     }
 
     fn set_default_input(&self, id: &str) -> std::io::Result<()> {
         let device: AudioObjectID = id.parse().map_err(|_| Error::new(ErrorKind::InvalidInput, "invalid input device"))?;
-        unsafe { set(0, HARDWARE_DEFAULT_INPUT, SCOPE_GLOBAL, ELEMENT_MAIN, &device, "could not change the microphone") }
+        unsafe { set(SYSTEM, HARDWARE_DEFAULT_INPUT, SCOPE_GLOBAL, ELEMENT_MAIN, &device, "could not change the microphone") }
     }
 }
 
