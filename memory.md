@@ -14,20 +14,24 @@ an application installed on the machine.
 | #    | Requirement                                                                      | Status |
 | ---- | -------------------------------------------------------------------------------- | ------ |
 | R1   | Windows and macOS from one code base.                                            | Planned |
-| R2   | Lives in the system tray; opens with one click.                                  | Planned |
-| R3   | Tabs to group keys: Internet (Chrome, Firefox, …) and Sistema (OS applications). | Planned |
-| R4   | Every key is programmable: the owner chooses what it runs.                       | Planned |
-| R5   | Dropping a desktop shortcut onto an empty key programs it automatically, with    | Planned |
+| R2   | Lives in the system tray; opens with one click.                                  | Done    |
+| R3   | Tabs to group keys: Internet (Chrome, Firefox, …) and Sistema (OS applications). | Done    |
+| R4   | Every key is programmable: the owner chooses what it runs.                       | Done    |
+| R5   | Dropping a desktop shortcut onto an empty key programs it automatically, with    | Done    |
 |      | the application icon on the key and its name underneath.                         |        |
-| R6   | Audio keys on the main tab: volume 0–10 with a meter, mute.                      | Planned |
-| R7   | A tab to choose the sound output (monitor speakers, TV, Bluetooth or wired       | Planned |
+| R6   | Audio keys on the main tab: volume 0–10 with a meter, mute.                      | Done    |
+| R7   | A tab to choose the sound output (monitor speakers, TV, Bluetooth or wired       | Done    |
 |      | headphones), detecting devices as they connect.                                  |        |
 | R8   | Macros: a key runs a sequence of actions automatically.                          | Later  |
-| R9   | The UI must look like a real device, not a terminal.                             | Planned |
-| R10  | Core in Rust; configuration stored as simple key/value pairs.                    | Planned |
+| R9   | The UI must look like a real device, not a terminal.                             | Done    |
+| R10  | Core in Rust; configuration stored as simple key/value pairs.                    | Done    |
 | R11  | Version is the build time in Argentina: `yyyy.MMdd.HHmm`, changed on every      | Done   |
 |      | commit and visible in the app.                                                   |        |
 | R12  | The repository is public on GitHub for now.                                      | Done   |
+| R13  | An empty key can record the microphone (MP3), the screen (MP4) or a region of    | Done   |
+|      | the screen (PNG), asking for a name; the extension is added automatically.       |        |
+| R14  | A screen video holds the sound that was heard plus the microphone, both clear.   | Done   |
+| R15  | On startup: volume 5, balance centred, microphone 9.                             | Done   |
 
 ## Decisions
 
@@ -62,6 +66,44 @@ in the OS app-data folder.
 `VERSION` holds the Argentina time of the build. The same number is written to
 `Cargo.toml` and `tauri.conf.json`. The owner reads it on screen to confirm which
 build is running.
+
+### D6 — Audio enhancer through VB-Cable
+
+The system default output is switched to "CABLE Input"; the app captures
+"CABLE Output", applies the equaliser and boost, and plays the result on the
+output the owner chose. The cable stays at 100 % and unmuted, and the volume
+knob and mute act on the real output, so the volume applies after the boost.
+UI labels for the enhancer are in Spanish at the owner's request
+("Ecualizador", Plano, Clásica, Voz, Graves+, Agudos+). CABLE devices are
+hidden from the output list so the layout does not move.
+
+### D7 — How recordings mix the voice with what was heard
+
+Recordings capture the output being heard (WASAPI loopback, silence filled in
+to keep sync) and the microphone, then mix them in `platform/capture.rs`:
+
+1. Mains hum (50 or 60 Hz and harmonics) is detected per second and notched
+   out. The owner's G432 headset picks it up through its cable.
+2. A 100 Hz high-pass removes rumble.
+3. The voice is levelled in 0.5 s stretches against the room noise nearby,
+   because the G432 microphone gets about 20 dB louder once its output starts
+   playing. The overall level comes from the median stretch of speech, so a
+   knock cannot lower the whole voice.
+4. A fast compressor holds knocks and shouts near the voice.
+5. Pauses are lowered 12 dB, opening 50 ms early so words are not cut.
+6. What was heard is lowered 6 dB while the owner speaks, then both are
+   summed under a soft limiter.
+
+The last two stems are kept as `%TEMP%\macropad-last-played.wav` and
+`macropad-last-voice.wav`; the ignored test `remix_last_recording` remixes
+them, which is how problems the owner reports are analysed.
+
+### D8 — Screen capture
+
+Screen video uses FFmpeg (gdigrab on Windows, avfoundation on macOS) and is
+muxed with the mixed sound. The owner chooses all screens (default) or one;
+one screen also records the output named after that monitor (a TV). Region
+screenshots use the Snipping Tool on Windows and `screencapture -i` on macOS.
 
 ## Environment
 

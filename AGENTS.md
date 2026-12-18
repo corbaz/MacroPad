@@ -79,6 +79,15 @@ PNG files next to it under `icons/`.
 | Run the app in dev       | `cargo tauri dev`                         |
 | Build the installer      | `cargo tauri build`                       |
 
+## Optional tools
+
+| Tool | Used for | Where it is looked for |
+| ---- | -------- | ---------------------- |
+| VB-Cable | Audio enhancer (the system sound is routed through it) | Installed audio device "CABLE Input" |
+| FFmpeg | Screen video recording | `PATH`, then `C:\FFmpeg\bin` |
+
+Without them the matching feature reports an error; the rest of the app works.
+
 ## Testing on macOS
 
 The Mac is reachable over SSH as host `mac`. Its repos live under `~/www`.
@@ -90,9 +99,15 @@ ssh mac 'cd ~/www/MacroPad && git pull && cargo test --manifest-path src-tauri/C
 
 ## Status
 
+Checked items work on Windows. The macOS side of the newer features has not
+been compiled on the Mac yet.
+
 - [x] Repository and versioning
-- [ ] Tray icon and popup panel
-- [ ] TOML configuration and tabs
-- [ ] Launch keys, drag and drop, icon extraction
-- [ ] Audio: volume, mute, output devices
+- [x] Tray icon and popup panel
+- [x] TOML configuration and tabs
+- [x] Launch keys, drag and drop, icon extraction, web link previews
+- [x] Audio: volume, mute, balance, microphone, output devices, sound test
+- [x] Audio enhancer (equaliser, boost) through VB-Cable
+- [x] Recording from empty keys: microphone (MP3), screen video (MP4), screenshot (PNG)
+- [ ] macOS build of the features above
 - [ ] Macros
