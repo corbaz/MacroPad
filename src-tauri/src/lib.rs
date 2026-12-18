@@ -2,27 +2,35 @@
 
 mod config;
 mod drop_resolve;
+mod dsp;
 mod platform;
+mod web_preview;
 
-use config::{Action, Button, Config};
-use platform::{AudioState, PlatformAudio, SystemAudio};
+use config::{Action, Button, Config, Theme};
+use platform::{AudioDevice, AudioState, PlatformAudio, SystemAudio};
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder,
 };
 use tauri_plugin_positioner::{Position, WindowExt};
 
 /// The build version, embedded from the VERSION file at compile time.
 pub const VERSION: &str = include_str!("../../VERSION");
 
-/// Emitted when an action fails. Payload: the error message.
-pub const ERROR_EVENT: &str = "pad://error";
+/// Checks the real audio output without opening the panel. See `--self-test`.
+pub fn audio_self_test() -> String {
+    match PlatformAudio::new() {
+        Ok(audio) => platform::audio_self_check(&audio).unwrap_or_else(|error| format!("failed: {error}")),
+        Err(error) => format!("failed: {error}"),
+    }
+}
 
 const APP_DIR: &str = "MacroPad";
 
@@ -30,21 +38,76 @@ const APP_DIR: &str = "MacroPad";
 struct Tab {
     id: &'static str,
     label: &'static str,
+    /// Number of keys the tab holds.
+    slots: usize,
 }
 
 #[derive(Serialize, Clone)]
 struct AppState {
     version: &'static str,
     tabs: Vec<Tab>,
-    slots_per_tab: usize,
+    theme: Theme,
     buttons: Vec<Button>,
+    /// Icon of each button that has one, keyed by "<tab>/<slot>", as a data URL.
+    icons: BTreeMap<String, String>,
+    /// Favourite keys of every panel, in display order, for the Favorites tab.
+    favorites: Vec<KeyRef>,
+    /// Keys that cannot be cleared, as "<tab>/<slot>".
+    protected: Vec<String>,
+    /// Background picture of each button that has one, keyed like `icons`.
+    backgrounds: BTreeMap<String, String>,
     audio: AudioState,
+    enhancer: EnhancerState,
 }
+
+#[derive(Serialize, Clone, serde::Deserialize)]
+struct KeyRef {
+    tab: String,
+    slot: usize,
+}
+
+/// Id of the tab that gathers the favourite keys of every panel.
+const FAVORITES_TAB: &str = "favorites";
 
 struct App {
     config_path: PathBuf,
+    icons_dir: PathBuf,
     config: Config,
     audio: PlatformAudio,
+    /// The running enhancer, while it is on.
+    enhancer: Option<platform::enhancer::Enhancer>,
+    /// The microphone recording in progress, if any.
+    recorder: Option<platform::recorder::Recorder>,
+    /// The screen video being recorded, if any.
+    screen: Option<platform::screen::ScreenRecorder>,
+    /// A finished capture waiting for its name.
+    pending: Option<PathBuf>,
+}
+
+/// Loads every stored icon as a data URL so the panel can display it directly.
+fn load_pictures(app: &App, pick: impl Fn(&Button) -> Option<&String>) -> BTreeMap<String, String> {
+    let mut icons = BTreeMap::new();
+    for button in &app.config.buttons {
+        let Some(file) = pick(button) else { continue };
+        if let Ok(png) = std::fs::read(app.icons_dir.join(file)) {
+            icons.insert(format!("{}/{}", button.tab, button.slot), platform::icon::data_url(&png));
+        }
+    }
+    icons
+}
+
+/// Extracts the icon of a dropped application and stores it, returning its file name.
+fn store_icon(app: &App, source: &Path) -> Option<String> {
+    let png = platform::icon::extract_png(source).ok()?;
+    store_png(app, &png)
+}
+
+/// Saves a PNG in the icons folder under its content hash.
+fn store_png(app: &App, png: &[u8]) -> Option<String> {
+    let name = platform::icon::file_name(&png);
+    std::fs::create_dir_all(&app.icons_dir).ok()?;
+    std::fs::write(app.icons_dir.join(&name), png).ok()?;
+    Some(name)
 }
 
 type Shared = Arc<Mutex<App>>;
@@ -60,13 +123,36 @@ fn with_app<T>(state: tauri::State<'_, Shared>, work: impl FnOnce(&mut App) -> R
     work(&mut app)
 }
 
+/// The panel's tabs: Favorites follows Home and shows keys of the other panels.
+fn tab_list() -> Vec<Tab> {
+    let mut tabs: Vec<Tab> = config::TABS.iter().map(|(id, label)| Tab { id, label, slots: config::slots_for(id) }).collect();
+    tabs.insert(1, Tab { id: FAVORITES_TAB, label: "Favorites", slots: config::GRID_SLOTS });
+    tabs
+}
+
 fn state_of(app: &App) -> Result<AppState, String> {
     let audio = app.audio.state().map_err(|e| format!("audio state unavailable: {e}"))?;
     Ok(AppState {
         version: VERSION,
-        tabs: config::TABS.iter().map(|(id, label)| Tab { id, label }).collect(),
-        slots_per_tab: config::SLOTS_PER_TAB,
+        tabs: tab_list(),
+        favorites: app.config.favorites().map(|b| KeyRef { tab: b.tab.clone(), slot: b.slot }).collect(),
+        protected: app
+            .config
+            .buttons
+            .iter()
+            .filter(|b| app.config.is_protected(&b.tab, b.slot))
+            .map(|b| format!("{}/{}", b.tab, b.slot))
+            .collect(),
+        theme: app.config.theme,
         buttons: app.config.buttons.clone(),
+        icons: load_pictures(app, |b| b.icon.as_ref()),
+        backgrounds: load_pictures(app, |b| b.background.as_ref()),
+        enhancer: EnhancerState {
+            settings: app.config.enhancer.clone(),
+            available: audio.outputs.iter().any(|device| device.name.starts_with(platform::enhancer::CABLE_PLAYBACK)),
+            presets: crate::dsp::PRESETS.iter().map(|(name, _)| *name).collect(),
+            boosts: crate::dsp::BOOST_STEPS.to_vec(),
+        },
         audio,
     })
 }
@@ -88,14 +174,8 @@ fn press_button(state: tauri::State<'_, Shared>, tab: String, slot: usize) -> Re
             Action::Launch { target } | Action::Url { url: target } => {
                 platform::launcher::open(target).map_err(|e| format!("could not open {target}: {e}"))
             }
-            Action::VolumeUp => {
-                let steps = app.audio.state().map_err(|e| e.to_string())?.steps;
-                app.audio.set_steps((steps + 1).min(platform::VOLUME_STEPS)).map_err(|e| e.to_string())
-            }
-            Action::VolumeDown => {
-                let steps = app.audio.state().map_err(|e| e.to_string())?.steps;
-                app.audio.set_steps(steps.saturating_sub(1)).map_err(|e| e.to_string())
-            }
+            Action::VolumeUp => platform::step_volume(&app.audio, 1).map_err(|e| e.to_string()),
+            Action::VolumeDown => platform::step_volume(&app.audio, -1).map_err(|e| e.to_string()),
             Action::Mute => {
                 let muted = app.audio.state().map_err(|e| e.to_string())?.muted;
                 app.audio.set_muted(!muted).map_err(|e| e.to_string())
@@ -107,43 +187,374 @@ fn press_button(state: tauri::State<'_, Shared>, tab: String, slot: usize) -> Re
 
 #[tauri::command]
 fn set_button(state: tauri::State<'_, Shared>, button: Button) -> Result<AppState, String> {
+    with_app(state, |app| save_key(app, button))
+}
+
+/// Saves a key edited by hand. Fills in what the form may leave out: `https://`
+/// on a bare web address, a title, and the icon of a newly chosen application.
+fn save_key(app: &mut App, mut button: Button) -> Result<AppState, String> {
+    button.action = button.action.normalized();
+    if button.title.trim().is_empty() {
+        button.title = button.action.default_title();
+    }
+    let previous = app.config.button(&button.tab, button.slot);
+    // An unchanged action keeps its pictures; a new one starts without background.
+    button.background = previous.filter(|old| old.action == button.action).and_then(|old| old.background.clone());
+    button.icon = match (&button.action, previous) {
+        // Same action as before: the key keeps its icon.
+        (action, Some(old)) if *action == old.action => old.icon.clone(),
+        (Action::Launch { target }, _) => store_icon(app, Path::new(target)),
+        _ => None,
+    };
+    app.config.set_button(button).map_err(|e| e.to_string())?;
+    app.config.save(&app.config_path).map_err(|e| e.to_string())?;
+    state_of(app)
+}
+
+#[tauri::command]
+fn clear_button(state: tauri::State<'_, Shared>, tab: String, slot: usize) -> Result<AppState, String> {
     with_app(state, |app| {
-        app.config.set_button(button).map_err(|e| e.to_string())?;
+        app.config.clear_button(&tab, slot).map_err(|e| e.to_string())?;
+        app.config.save(&app.config_path).map_err(|e| e.to_string())?;
+        state_of(app)
+    })
+}
+
+/// Programs a key with a link or image dragged from a web browser, then fetches
+/// its picture: a video thumbnail or the image as background, else the favicon.
+#[tauri::command]
+async fn assign_url(state: tauri::State<'_, Shared>, tab: String, slot: usize, url: String) -> Result<AppState, String> {
+    let url = drop_resolve::url_from_text(&url).ok_or_else(|| "only web links can be dropped here".to_string())?;
+    let shared = state.inner().clone();
+    let action = Action::Url { url: url.clone() };
+    {
+        let mut app = shared.lock().map_err(|_| "internal state unavailable".to_string())?;
+        save_key(&mut app, Button { tab: tab.clone(), slot, title: String::new(), icon: None, background: None, favorite: false, locked: false, action: action.clone() })?;
+    }
+    // The download runs without holding the state, so the panel stays usable.
+    let preview = tauri::async_runtime::spawn_blocking(move || web_preview::for_url(&url)).await.ok().flatten();
+    let mut app = shared.lock().map_err(|_| "internal state unavailable".to_string())?;
+    // Skip the picture if the key was changed meanwhile.
+    if app.config.button(&tab, slot).map(|b| &b.action) != Some(&action) {
+        return state_of(&app);
+    }
+    apply_preview(&mut app, &tab, slot, preview)
+}
+
+/// Stores a key's picture: as its background or as its icon.
+fn apply_preview(app: &mut App, tab: &str, slot: usize, preview: Option<web_preview::Preview>) -> Result<AppState, String> {
+    let Some(preview) = preview else { return state_of(app) };
+    let Some(mut button) = app.config.button(tab, slot).cloned() else { return state_of(app) };
+    match preview {
+        web_preview::Preview::Background(png) => {
+            button.background = store_png(app, &png);
+            button.icon = None;
+        }
+        web_preview::Preview::Icon(png) => {
+            button.icon = store_png(app, &png);
+            button.background = None;
+        }
+        web_preview::Preview::Badged { background, icon } => {
+            button.background = store_png(app, &background);
+            button.icon = store_png(app, &icon);
+        }
+    }
+    app.config.set_button(button).map_err(|e| e.to_string())?;
+    app.config.save(&app.config_path).map_err(|e| e.to_string())?;
+    state_of(app)
+}
+
+/// Moves a key to another position of its tab, shifting the keys in between.
+#[tauri::command]
+fn move_button(state: tauri::State<'_, Shared>, tab: String, from: usize, to: usize) -> Result<AppState, String> {
+    with_app(state, |app| {
+        app.config.move_button(&tab, from, to).map_err(|e| e.to_string())?;
         app.config.save(&app.config_path).map_err(|e| e.to_string())?;
         state_of(app)
     })
 }
 
 #[tauri::command]
-fn clear_button(state: tauri::State<'_, Shared>, tab: String, slot: usize) -> Result<AppState, String> {
+fn set_balance(state: tauri::State<'_, Shared>, balance: i8) -> Result<AudioState, String> {
     with_app(state, |app| {
-        app.config.clear_button(&tab, slot);
+        app.audio.set_balance(balance).map_err(|e| e.to_string())?;
+        app.audio.state().map_err(|e| e.to_string())
+    })
+}
+
+#[tauri::command]
+fn set_mic_volume(state: tauri::State<'_, Shared>, steps: u8) -> Result<AudioState, String> {
+    with_app(state, |app| {
+        app.audio.set_mic_steps(steps.min(platform::VOLUME_STEPS)).map_err(|e| e.to_string())?;
+        app.audio.state().map_err(|e| e.to_string())
+    })
+}
+
+/// Marks a key as favourite and/or locked.
+#[tauri::command]
+fn set_flags(state: tauri::State<'_, Shared>, tab: String, slot: usize, favorite: bool, locked: bool) -> Result<AppState, String> {
+    with_app(state, |app| {
+        app.config.set_flags(&tab, slot, favorite, locked).map_err(|e| e.to_string())?;
         app.config.save(&app.config_path).map_err(|e| e.to_string())?;
         state_of(app)
+    })
+}
+
+#[derive(Serialize)]
+struct Cleared {
+    state: AppState,
+    cleared: usize,
+}
+
+/// Clears several keys at once; protected keys are skipped.
+#[tauri::command]
+fn clear_buttons(state: tauri::State<'_, Shared>, keys: Vec<KeyRef>) -> Result<Cleared, String> {
+    with_app(state, |app| {
+        let keys: Vec<(String, usize)> = keys.into_iter().map(|key| (key.tab, key.slot)).collect();
+        let cleared = app.config.clear_buttons(&keys);
+        app.config.save(&app.config_path).map_err(|e| e.to_string())?;
+        Ok(Cleared { state: state_of(app)?, cleared })
+    })
+}
+
+/// Copies or moves a key to the first free key of another panel.
+#[derive(Serialize)]
+struct Transferred {
+    state: AppState,
+    slot: usize,
+}
+
+#[tauri::command]
+fn transfer_button(state: tauri::State<'_, Shared>, tab: String, slot: usize, to: String, keep: bool) -> Result<Transferred, String> {
+    with_app(state, |app| {
+        let free = app.config.transfer_button(&tab, slot, &to, keep).map_err(|e| e.to_string())?;
+        app.config.save(&app.config_path).map_err(|e| e.to_string())?;
+        Ok(Transferred { state: state_of(app)?, slot: free })
     })
 }
 
 #[tauri::command]
 fn assign_drop(state: tauri::State<'_, Shared>, tab: String, slot: usize, paths: Vec<String>) -> Result<AppState, String> {
     let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-    with_app(state, |app| {
-        let dropped = drop_resolve::resolve(&paths).map_err(|e| e.to_string())?;
-        let button = Button {
-            tab,
-            slot,
-            title: dropped.title,
-            icon: None,
-            action: dropped.action,
+    with_app(state, |app| assign_dropped(app, tab, slot, &paths))
+}
+
+/// Programs a key from files dropped on it: resolves the launch target, stores
+/// the application icon and saves the configuration.
+fn assign_dropped(app: &mut App, tab: String, slot: usize, paths: &[PathBuf]) -> Result<AppState, String> {
+    let dropped = drop_resolve::resolve(paths).map_err(|e| e.to_string())?;
+    // A missing icon is not an error: the key falls back to showing initials.
+    let icon = dropped
+        .icon_source
+        .as_ref()
+        .and_then(|source| store_icon(app, source));
+    let background = paths
+        .first()
+        .and_then(|path| web_preview::for_file(path))
+        .and_then(|preview| match preview {
+            web_preview::Preview::Background(png) => store_png(app, &png),
+            web_preview::Preview::Icon(_) => None,
+            web_preview::Preview::Badged { background, .. } => store_png(app, &background),
+        });
+    let button = Button { tab, slot, title: dropped.title, icon, background, favorite: false, locked: false, action: dropped.action };
+    app.config.set_button(button).map_err(|e| e.to_string())?;
+    app.config.save(&app.config_path).map_err(|e| e.to_string())?;
+    state_of(app)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_app(tag: &str) -> App {
+        let dir = std::env::temp_dir().join(format!("macropad-assign-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        App {
+            config_path: dir.join("config.toml"),
+            icons_dir: dir.join("icons"),
+            config: Config::default_config(),
+            audio: PlatformAudio::new().expect("audio service"),
+            enhancer: None,
+            recorder: None,
+            screen: None,
+            pending: None,
+        }
+    }
+
+    #[test]
+    fn a_capture_is_saved_under_its_name_and_programs_the_key() {
+        let mut app = temp_app("recording");
+        let tone: Vec<f32> = (0..48_000).map(|i| (i as f32 * 0.05).sin() * 0.5).collect();
+        let mp3 = platform::recorder::encode_mp3(&tone, 48_000, 1).unwrap();
+        let save = |app: &App, name: &str| {
+            let pending = pending_path(app, "mp3").unwrap();
+            std::fs::write(&pending, &mp3).unwrap();
+            store_capture(&pending, name).unwrap()
         };
-        app.config.set_button(button).map_err(|e| e.to_string())?;
-        app.config.save(&app.config_path).map_err(|e| e.to_string())?;
-        state_of(app)
-    })
+        let first = save(&app, "Cumpleaños");
+        let second = save(&app, "Cumpleaños");
+        let odd = save(&app, " a/b:c? ");
+        let blank = save(&app, "   ");
+        assert!(first.ends_with("recordings/Cumpleaños.mp3"), "{first:?}");
+        assert!(second.ends_with("recordings/Cumpleaños 2.mp3"), "{second:?}");
+        assert!(odd.ends_with("recordings/abc.mp3"), "{odd:?}");
+        assert!(blank.ends_with("recordings/Recording.mp3"), "{blank:?}");
+        assert!(!pending_path(&app, "mp3").unwrap().exists());
+        let state = assign_dropped(&mut app, "internet".into(), 3, &[first.clone()]).unwrap();
+        let button = state.buttons.iter().find(|b| b.tab == "internet" && b.slot == 3).unwrap();
+        assert_eq!(button.title, "Cumpleaños");
+        assert_eq!(button.action, Action::Launch { target: first.to_string_lossy().into_owned() });
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn dropping_a_program_programs_the_key_with_its_icon() {
+        let mut app = temp_app("exe");
+        let notepad = std::env::var("SystemRoot").map(|root| Path::new(&root).join("System32/notepad.exe")).unwrap();
+        let result = assign_dropped(&mut app, "internet".to_string(), 0, &[notepad]).unwrap();
+
+        let stored = result.buttons.iter().find(|b| b.tab == "internet" && b.slot == 0).unwrap();
+        assert_eq!(stored.title, "notepad");
+        let icon = stored.icon.clone().expect("the key has an icon");
+        let png = std::fs::read(app.icons_dir.join(&icon)).unwrap();
+        assert_eq!(icon, platform::icon::file_name(&png));
+        assert_eq!(&png[..4], b"\x89PNG");
+        assert!(result.icons["internet/0"].starts_with("data:image/png;base64,"));
+
+        // The key survives a restart: the saved file loads back with the same content.
+        let reloaded = Config::load(&app.config_path).unwrap();
+        assert_eq!(reloaded, app.config);
+        std::fs::remove_dir_all(app.icons_dir.parent().unwrap()).ok();
+    }
+
+    fn key(tab: &str, slot: usize, title: &str, action: Action) -> Button {
+        Button { tab: tab.to_string(), slot, title: title.to_string(), icon: None, background: None, favorite: false, locked: false, action }
+    }
+
+    #[test]
+    fn a_web_address_without_scheme_gets_https_and_a_title() {
+        let mut app = temp_app("url");
+        let result = save_key(&mut app, key("internet", 3, "", Action::Url { url: "clarin.com".to_string() })).unwrap();
+        let stored = result.buttons.iter().find(|b| b.tab == "internet" && b.slot == 3).unwrap();
+        assert_eq!(stored.action, Action::Url { url: "https://clarin.com".to_string() });
+        assert_eq!(stored.title, "clarin.com");
+        assert_eq!(stored.icon, None);
+        std::fs::remove_dir_all(app.icons_dir.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn volume_keys_need_no_target_and_take_a_default_title() {
+        let mut app = temp_app("vol");
+        let result = save_key(&mut app, key("system", 0, " ", Action::Mute)).unwrap();
+        let stored = result.buttons.iter().find(|b| b.tab == "system" && b.slot == 0).unwrap();
+        assert_eq!(stored.title, "Mute");
+        std::fs::remove_dir_all(app.icons_dir.parent().unwrap()).ok();
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn saving_a_new_application_replaces_the_icon_and_resaving_keeps_it() {
+        let mut app = temp_app("relaunch");
+        let root = std::env::var("SystemRoot").unwrap();
+        let notepad = Path::new(&root).join("System32/notepad.exe").to_string_lossy().to_string();
+        let launch = Action::Launch { target: notepad };
+        let first = save_key(&mut app, key("system", 1, "Notes", launch.clone())).unwrap();
+        let icon = first.buttons.iter().find(|b| b.slot == 1 && b.tab == "system").unwrap().icon.clone();
+        assert!(icon.is_some(), "a launched application gets its icon");
+
+        // Renaming the key keeps the icon.
+        let renamed = save_key(&mut app, key("system", 1, "Notepad", launch)).unwrap();
+        assert_eq!(renamed.buttons.iter().find(|b| b.slot == 1 && b.tab == "system").unwrap().icon, icon);
+
+        // Pointing the key somewhere else drops the old application's icon.
+        let web = save_key(&mut app, key("system", 1, "Web", Action::Url { url: "https://clarin.com".to_string() })).unwrap();
+        assert_eq!(web.buttons.iter().find(|b| b.slot == 1 && b.tab == "system").unwrap().icon, None);
+        std::fs::remove_dir_all(app.icons_dir.parent().unwrap()).ok();
+    }
+
+    fn png_bytes() -> Vec<u8> {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(40, 30).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        png.into_inner()
+    }
+
+    #[test]
+    fn dropping_an_image_file_uses_it_as_the_key_background() {
+        let mut app = temp_app("photo");
+        let folder = app.icons_dir.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&folder).unwrap();
+        let photo = folder.join("Beach.png");
+        std::fs::write(&photo, png_bytes()).unwrap();
+        let result = assign_dropped(&mut app, "internet".to_string(), 4, &[photo.clone()]).unwrap();
+        let stored = result.buttons.iter().find(|b| b.tab == "internet" && b.slot == 4).unwrap();
+        assert_eq!(stored.title, "Beach");
+        assert_eq!(stored.action, Action::Launch { target: photo.to_string_lossy().to_string() });
+        let background = stored.background.clone().expect("the photo is the background");
+        assert!(app.icons_dir.join(&background).exists());
+        assert!(result.backgrounds["internet/4"].starts_with("data:image/png;base64,"));
+        std::fs::remove_dir_all(&folder).ok();
+    }
+
+    #[test]
+    fn web_previews_set_the_background_or_the_icon() {
+        let mut app = temp_app("preview");
+        let url = Action::Url { url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ".to_string() };
+        save_key(&mut app, key("internet", 5, "Video", url.clone())).unwrap();
+        let result = apply_preview(&mut app, "internet", 5, Some(web_preview::Preview::Background(png_bytes()))).unwrap();
+        let stored = result.buttons.iter().find(|b| b.tab == "internet" && b.slot == 5).unwrap();
+        assert!(stored.background.is_some() && stored.icon.is_none());
+
+        let result = apply_preview(&mut app, "internet", 5, Some(web_preview::Preview::Icon(png_bytes()))).unwrap();
+        let stored = result.buttons.iter().find(|b| b.tab == "internet" && b.slot == 5).unwrap();
+        assert!(stored.icon.is_some() && stored.background.is_none());
+
+        // Saving the same address again keeps the picture; another address drops it.
+        let same = save_key(&mut app, key("internet", 5, "Renamed", url)).unwrap();
+        assert!(same.buttons.iter().find(|b| b.slot == 5 && b.tab == "internet").unwrap().icon.is_some());
+        let other = save_key(&mut app, key("internet", 5, "Other", Action::Url { url: "https://a.com".to_string() })).unwrap();
+        let stored = other.buttons.iter().find(|b| b.slot == 5 && b.tab == "internet").unwrap();
+        assert!(stored.icon.is_none() && stored.background.is_none());
+        std::fs::remove_dir_all(app.icons_dir.parent().unwrap()).ok();
+    }
+
+    fn device(id: &str, name: &str, is_default: bool) -> AudioDevice {
+        AudioDevice { id: id.to_string(), name: name.to_string(), is_default }
+    }
+
+    #[test]
+    fn the_enhancer_routes_through_the_cable_to_the_real_output() {
+        let outputs = [
+            device("cable", "CABLE Input (VB-Audio Virtual Cable)", false),
+            device("headset", "Altavoces (G432 Gaming Headset)", true),
+            device("tv", "Beyond TV", false),
+        ];
+        let mut settings = crate::dsp::Settings { enabled: true, ..Default::default() };
+        // No stored output: the current default is used.
+        assert_eq!(route(&outputs, &settings).unwrap(), Route { cable: "cable".into(), output: outputs[1].clone() });
+        settings.output = "tv".into();
+        assert_eq!(route(&outputs, &settings).unwrap().output.id, "tv");
+        // The cable itself is never the destination.
+        let only_cable = [device("cable", "CABLE Input (VB-Audio Virtual Cable)", true)];
+        assert!(route(&only_cable, &crate::dsp::Settings::default()).is_err());
+        assert!(route(&outputs[1..], &settings).is_err());
+    }
+
+    #[test]
+    fn dropping_an_unsupported_file_leaves_the_key_alone() {
+        let mut app = temp_app("bad");
+        let folder = app.icons_dir.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("gone.txt");
+        let before = app.config.clone();
+        assert!(assign_dropped(&mut app, "internet".to_string(), 0, &[file]).is_err());
+        assert_eq!(app.config, before);
+        std::fs::remove_dir_all(&folder).ok();
+    }
 }
 
 #[tauri::command]
 fn set_volume(state: tauri::State<'_, Shared>, steps: u8) -> Result<(), String> {
-    with_app(state, |app| app.audio.set_steps(steps.min(platform::VOLUME_STEPS)).map_err(|e| e.to_string()))
+    with_app(state, |app| platform::set_volume(&app.audio, steps).map_err(|e| e.to_string()))
 }
 
 #[tauri::command]
@@ -153,12 +564,318 @@ fn set_muted(state: tauri::State<'_, Shared>, muted: bool) -> Result<(), String>
 
 #[tauri::command]
 fn set_output(state: tauri::State<'_, Shared>, id: String) -> Result<(), String> {
-    with_app(state, |app| app.audio.set_default_output(&id).map_err(|e| e.to_string()))
+    with_app(state, |app| {
+        // While the enhancer runs, the system plays into the cable: the chosen
+        // device becomes where the processed sound goes instead.
+        if app.config.enhancer.enabled {
+            let settings = crate::dsp::Settings { output: id, ..app.config.enhancer.clone() };
+            return apply_enhancer(app, settings).map(|_| ());
+        }
+        app.audio.set_default_output(&id).map_err(|e| e.to_string())
+    })
+}
+
+/// The output whose sound is heard: the enhancer's output while it runs,
+/// else the default output.
+fn heard_output(app: &App) -> Option<platform::AudioDevice> {
+    let outputs = app.audio.state().map(|audio| audio.outputs).unwrap_or_default();
+    if app.config.enhancer.enabled {
+        outputs.into_iter().find(|d| d.id == app.config.enhancer.output)
+    } else {
+        outputs.into_iter().find(|d| d.is_default)
+    }
+}
+
+/// Starts recording the microphone mixed with the sound that is heard, for an
+/// empty key.
+#[tauri::command]
+fn start_recording(state: tauri::State<'_, Shared>) -> Result<(), String> {
+    with_app(state, |app| {
+        if app.recorder.is_some() || app.screen.is_some() {
+            return Err("a recording is already running".into());
+        }
+        let heard: Vec<platform::AudioDevice> = heard_output(app).into_iter().collect();
+        let outputs: Vec<(&str, &str)> = heard.iter().map(|d| (d.id.as_str(), d.name.as_str())).collect();
+        app.recorder = Some(platform::recorder::Recorder::start(&outputs).map_err(|e| e.to_string())?);
+        Ok(())
+    })
+}
+
+/// Puts text on the clipboard: the path or address a key opens.
+#[tauri::command]
+fn copy_text(text: String) -> Result<(), String> {
+    arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(text)).map_err(|e| format!("could not copy: {e}"))
+}
+
+/// The screens a video can record, main one first.
+#[tauri::command]
+fn list_screens() -> Vec<platform::screen::Screen> {
+    platform::screen::screens()
+}
+
+/// Starts recording a video of every screen, or of the screen at `screen` in
+/// `list_screens`, for an empty key. The sound is the microphone mixed with
+/// what is heard, plus the output of that screen when it is another device.
+#[tauri::command]
+fn start_screen_recording(state: tauri::State<'_, Shared>, screen: Option<usize>) -> Result<(), String> {
+    with_app(state, |app| {
+        if app.recorder.is_some() || app.screen.is_some() {
+            return Err("a recording is already running".into());
+        }
+        let path = pending_path(app, "mp4").map_err(|e| e.to_string())?;
+        let chosen = screen.and_then(|index| platform::screen::screens().into_iter().nth(index));
+        let outputs = app.audio.state().map(|audio| audio.outputs).unwrap_or_default();
+        // What is heard is always recorded; the chosen screen's own output (a
+        // TV playing over its cable) is added when it is another device.
+        let mut sources: Vec<platform::AudioDevice> = heard_output(app).into_iter().collect();
+        if let Some(own) = chosen.as_ref().and_then(|screen| platform::screen::output_of(screen, &outputs)) {
+            if sources.iter().all(|d| d.id != own.id) {
+                sources.push(own.clone());
+            }
+        }
+        let sound: Vec<(&str, &str)> = sources.iter().map(|d| (d.id.as_str(), d.name.as_str())).collect();
+        let area = chosen.map(|screen| screen.area);
+        app.screen = Some(platform::screen::ScreenRecorder::start(&path, area, &sound).map_err(|e| e.to_string())?);
+        app.pending = Some(path);
+        Ok(())
+    })
+}
+
+/// Ends the running recording. The file waits for its name in `save_capture`.
+#[tauri::command]
+async fn stop_recording(state: tauri::State<'_, Shared>) -> Result<(), String> {
+    let (recorder, screen) = {
+        let mut app = state.lock().map_err(|_| "state unavailable")?;
+        (app.recorder.take(), app.screen.take())
+    };
+    if let Some(screen) = screen {
+        return tauri::async_runtime::spawn_blocking(move || screen.stop()).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string());
+    }
+    let recorder = recorder.ok_or("nothing is being recorded")?;
+    let mp3 = tauri::async_runtime::spawn_blocking(move || recorder.stop()).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+    let mut app = state.lock().map_err(|_| "state unavailable")?;
+    let path = pending_path(&app, "mp3").map_err(|e| e.to_string())?;
+    std::fs::write(&path, mp3).map_err(|e| e.to_string())?;
+    app.pending = Some(path);
+    Ok(())
+}
+
+/// Lets the user select a part of the screen, with the panel out of the way.
+/// Returns false when the selection was cancelled.
+#[tauri::command]
+async fn capture_region(app_handle: tauri::AppHandle, state: tauri::State<'_, Shared>) -> Result<bool, String> {
+    let path = {
+        let app = state.lock().map_err(|_| "state unavailable")?;
+        pending_path(&app, "png").map_err(|e| e.to_string())?
+    };
+    let window = app_handle.get_webview_window("main");
+    if let Some(window) = &window {
+        let _ = window.hide();
+    }
+    let target = path.clone();
+    let taken = tauri::async_runtime::spawn_blocking(move || {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        platform::screen::capture_region(&target)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    if let Some(window) = &window {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+    if !taken.map_err(|e| e.to_string())? {
+        return Ok(false);
+    }
+    state.lock().map_err(|_| "state unavailable")?.pending = Some(path);
+    Ok(true)
+}
+
+/// Names the finished capture and programs the key to open it.
+#[tauri::command]
+fn save_capture(state: tauri::State<'_, Shared>, tab: String, slot: usize, name: String) -> Result<AppState, String> {
+    with_app(state, |app| {
+        let pending = app.pending.take().ok_or("there is no capture to save")?;
+        let path = store_capture(&pending, &name).map_err(|e| e.to_string())?;
+        assign_dropped(app, tab, slot, &[path])
+    })
+}
+
+/// Throws away a capture the user chose not to keep.
+#[tauri::command]
+fn discard_capture(state: tauri::State<'_, Shared>) -> Result<(), String> {
+    with_app(state, |app| {
+        if let Some(pending) = app.pending.take() {
+            let _ = std::fs::remove_file(pending);
+        }
+        Ok(())
+    })
+}
+
+/// Where a capture waits for its name, in the captures folder.
+fn pending_path(app: &App, extension: &str) -> std::io::Result<PathBuf> {
+    let dir = app.config_path.parent().unwrap_or(Path::new(".")).join("recordings");
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir.join(format!(".pending.{extension}")))
+}
+
+/// Gives a waiting capture its name, keeping its extension. Characters files
+/// cannot hold are dropped, and a taken name gets a number: `Birthday 2.mp4`.
+fn store_capture(pending: &Path, name: &str) -> std::io::Result<PathBuf> {
+    let extension = pending.extension().and_then(|e| e.to_str()).unwrap_or("bin");
+    let clean: String = name.chars().filter(|c| !r#"<>:"/\|?*"#.contains(*c) && !c.is_control()).collect();
+    let clean = clean.trim().trim_end_matches('.');
+    let base = if clean.is_empty() { "Recording" } else { clean };
+    let dir = pending.parent().unwrap_or(Path::new("."));
+    let path = std::iter::once(dir.join(format!("{base}.{extension}")))
+        .chain((2..).map(|n| dir.join(format!("{base} {n}.{extension}"))))
+        .find(|path| !path.exists())
+        .expect("a free name");
+    std::fs::rename(pending, &path)?;
+    Ok(path)
+}
+
+/// Volume every start begins with.
+const START_VOLUME_STEPS: u8 = 5;
+/// Microphone volume every start begins with.
+const START_MIC_STEPS: u8 = 9;
+
+/// What the panel shows about the enhancer.
+#[derive(Serialize, Clone)]
+struct EnhancerState {
+    settings: crate::dsp::Settings,
+    /// Whether the virtual cable is installed, which the enhancer needs.
+    available: bool,
+    presets: Vec<&'static str>,
+    boosts: Vec<f32>,
+}
+
+/// Where the enhancer takes and sends the sound.
+#[derive(Debug, PartialEq)]
+struct Route {
+    /// The cable's playback device, made the system default while enhancing.
+    cable: String,
+    /// The real device the processed sound plays on.
+    output: AudioDevice,
+}
+
+/// Picks the route: the cable, and the stored output, or else the current
+/// default when it is a real device.
+fn route(outputs: &[AudioDevice], settings: &crate::dsp::Settings) -> Result<Route, String> {
+    let is_cable = |device: &AudioDevice| device.name.starts_with(platform::enhancer::CABLE_PLAYBACK);
+    let cable = outputs
+        .iter()
+        .find(|device| is_cable(device))
+        .ok_or_else(|| "the virtual cable (VB-Cable) is not installed".to_string())?;
+    let output = outputs
+        .iter()
+        .find(|device| device.id == settings.output && !is_cable(device))
+        .or_else(|| outputs.iter().find(|device| device.is_default && !is_cable(device)))
+        .ok_or_else(|| "choose the output the enhanced sound should play on".to_string())?;
+    Ok(Route { cable: cable.id.clone(), output: output.clone() })
+}
+
+/// Turns the enhancer on, off or updates it, routing the system sound through
+/// the cable while it is on and back to the real output when it is off.
+fn apply_enhancer(app: &mut App, settings: crate::dsp::Settings) -> Result<AppState, String> {
+    let mut settings = settings.normalized();
+    let outputs = app.audio.state().map_err(|e| e.to_string())?.outputs;
+    if settings.enabled {
+        let route = route(&outputs, &settings)?;
+        // Restart when the sound must go to another device than the running one.
+        let restart = app.enhancer.is_none() || app.config.enhancer.output != route.output.id;
+        settings.output = route.output.id.clone();
+        if restart {
+            app.enhancer = None;
+            app.enhancer = Some(
+                platform::enhancer::Enhancer::start(settings.clone(), &route.output.id, &route.output.name).map_err(|e| e.to_string())?,
+            );
+        } else if let Some(enhancer) = &app.enhancer {
+            enhancer.update(settings.clone());
+        }
+        if app.audio.state().map(|audio| audio.outputs.iter().any(|d| d.id == route.cable && d.is_default)).unwrap_or(false) == false {
+            // Move the system volume to the real output, then send the
+            // system sound into the cable at full level: the boost works on
+            // the whole signal and the volume knob scales the result.
+            app.audio.control_output(None);
+            let steps = app.audio.state().map(|audio| audio.steps).unwrap_or(5);
+            app.audio.control_output(Some(&route.output.id));
+            let _ = app.audio.set_steps(steps);
+            app.audio.set_default_output(&route.cable).map_err(|e| e.to_string())?;
+            app.audio.control_output(None);
+            let _ = app.audio.set_steps(platform::VOLUME_STEPS);
+            let _ = app.audio.set_muted(false);
+        }
+        app.audio.control_output(Some(&route.output.id));
+    } else if app.enhancer.take().is_some() || app.config.enhancer.enabled {
+        app.audio.control_output(None);
+        // Give the system its real output back.
+        if outputs.iter().any(|device| device.id == settings.output) {
+            app.audio.set_default_output(&settings.output).map_err(|e| e.to_string())?;
+        }
+    }
+    app.config.enhancer = settings;
+    app.config.save(&app.config_path).map_err(|e| e.to_string())?;
+    state_of(app)
+}
+
+#[tauri::command]
+fn set_enhancer(state: tauri::State<'_, Shared>, settings: crate::dsp::Settings) -> Result<AppState, String> {
+    with_app(state, |app| apply_enhancer(app, settings))
+}
+
+/// Stops the enhancer and returns the system sound to the real output, leaving
+/// the stored choice on so the next start resumes it.
+fn release_enhancer(app: &mut App) {
+    app.audio.control_output(None);
+    if app.enhancer.take().is_some() && !app.config.enhancer.output.is_empty() {
+        let _ = app.audio.set_default_output(&app.config.enhancer.output);
+    }
+}
+
+/// Plays a test chime on one output without making it the default.
+#[tauri::command]
+async fn test_output(id: String, name: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || platform::sound_test::play_on_output(&id, &name))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+/// Records a few seconds from one microphone and plays them back, without
+/// making it the default.
+#[tauri::command]
+async fn test_input(id: String, name: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || platform::sound_test::record_and_play_back(&id, &name))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+/// Makes the given microphone the system default.
+#[tauri::command]
+fn set_input(state: tauri::State<'_, Shared>, id: String) -> Result<(), String> {
+    with_app(state, |app| app.audio.set_default_input(&id).map_err(|e| e.to_string()))
 }
 
 #[tauri::command]
 fn hide_panel(app: AppHandle) {
     hide(&app);
+}
+
+/// Switches between the dark and light colour schemes and remembers the choice.
+#[tauri::command]
+fn set_theme(state: tauri::State<'_, Shared>, theme: Theme) -> Result<AppState, String> {
+    with_app(state, |app| {
+        app.config.theme = theme;
+        app.config.save(&app.config_path).map_err(|e| e.to_string())?;
+        state_of(app)
+    })
+}
+
+/// Closes the panel and ends the process, like Quit in the tray menu.
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    app.exit(0);
 }
 
 #[tauri::command]
@@ -171,10 +888,11 @@ fn open_config_folder(state: tauri::State<'_, Shared>) -> Result<(), String> {
 fn show(app: &AppHandle) {
     diagnostics("show");
     let Some(window) = app.get_webview_window("main") else { return };
-    PANEL_FOCUSED.store(false, Ordering::Relaxed);
-    // Windows keeps the tray at the bottom right; macOS keeps it at the top right.
-    let position = if cfg!(target_os = "macos") { Position::TrayRight } else { Position::TrayBottomRight };
-    let _ = window.move_window(position);
+    // The first time, the panel opens in the centre of the screen. After that it
+    // reopens wherever the owner left it, which may be another monitor.
+    if !PANEL_PLACED.swap(true, Ordering::Relaxed) {
+        let _ = window.move_window(Position::Center);
+    }
     // An accessory app has no Dock icon; it must become regular to take keyboard focus.
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
@@ -192,10 +910,8 @@ fn diagnostics(message: &str) {
     }
 }
 
-/// Whether the panel has taken focus since it was last shown. Windows emit a
-/// focus-loss event while they are being shown, and that one must not close
-/// the panel; only losing a focus it really had does.
-static PANEL_FOCUSED: AtomicBool = AtomicBool::new(false);
+/// Whether the panel has been placed on screen once already.
+static PANEL_PLACED: AtomicBool = AtomicBool::new(false);
 
 fn hide(app: &AppHandle) {
     diagnostics("hide");
@@ -235,8 +951,25 @@ pub fn run() {
             let config_path = dir.join(config::CONFIG_FILE);
             let config = Config::load(&config_path).map_err(io::Error::other)?;
             let audio = PlatformAudio::new().map_err(io::Error::other)?;
-            let shared = Arc::new(Mutex::new(App { config_path, config, audio }));
+            let icons_dir = dir.join("icons");
+            let shared = Arc::new(Mutex::new(App { config_path, icons_dir, config, audio, enhancer: None, recorder: None, screen: None, pending: None }));
             app.manage(shared.clone());
+            // Every start begins from the same sound: volume 5, balance in the
+            // middle, microphone 9. Then the enhancer resumes if it was on.
+            if let Ok(mut state) = shared.lock() {
+                state.config.enhancer.balance = 0;
+                let _ = state.audio.set_mic_steps(START_MIC_STEPS);
+                if state.config.enhancer.enabled {
+                    let settings = state.config.enhancer.clone();
+                    if let Err(error) = apply_enhancer(&mut state, settings) {
+                        diagnostics(&format!("enhancer did not resume: {error}"));
+                    }
+                }
+                let _ = platform::set_volume(&state.audio, START_VOLUME_STEPS);
+                if !state.config.enhancer.enabled {
+                    let _ = state.audio.set_balance(0);
+                }
+            }
 
             let show_item = MenuItem::with_id(app, "show", "Show panel", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
@@ -259,39 +992,27 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            let mut builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("MacroPad")
-                .inner_size(760.0, 664.0)
+                .inner_size(780.0, 860.0)
                 .decorations(false)
                 .resizable(false)
                 .always_on_top(true)
                 .skip_taskbar(true)
-                .visible(false)
-                .build()?;
-            let handle = app.handle().clone();
-            window.on_window_event(move |event| {
-                match event {
-                    // A panel that floats over the desktop closes when it loses focus.
-                    // Drag and drop events are forwarded to the UI by Tauri itself.
-                    WindowEvent::Focused(true) => {
-                        diagnostics("focused");
-                        PANEL_FOCUSED.store(true, Ordering::Relaxed)
-                    }
-                    WindowEvent::Focused(false) => {
-                        diagnostics("unfocused");
-                        // Focus may have moved into the panel's own content.
-                        if PANEL_FOCUSED.swap(false, Ordering::Relaxed) && !platform::app_is_foreground() {
-                            hide(&handle);
-                        }
-                    }
-                    WindowEvent::Focused(false) => {
-                        if PANEL_FOCUSED.swap(false, Ordering::Relaxed) {
-                            hide(&handle);
-                        }
-                    }
-                    _ => {}
-                }
+                .visible(false);
+            if !platform::drop_target::USE_TAURI_HANDLER {
+                builder = builder.disable_drag_drop_handler();
+            }
+            let window = builder.build()?;
+            // Our own drop target also accepts links and images dragged from a browser.
+            let drops = app.handle().clone();
+            let registered = platform::drop_target::install(&window, move |event| {
+                let _ = drops.emit(platform::drop_target::DROP_EVENT, event);
             });
+            diagnostics(&format!("drop targets: {registered}"));
+            // The panel stays open when it loses focus: dragging a shortcut from the
+            // desktop takes focus away, and the panel must still be there to receive it.
+            // It hides only through its minimize button or the tray icon.
 
             watch_audio(app.handle().clone(), shared);
             if std::env::var_os("MACROPAD_SHOW").is_some() {
@@ -305,12 +1026,43 @@ pub fn run() {
             set_button,
             clear_button,
             assign_drop,
+            assign_url,
+            move_button,
+            transfer_button,
+            set_balance,
+            set_enhancer,
+            start_recording,
+            stop_recording,
+            start_screen_recording,
+            list_screens,
+            copy_text,
+            capture_region,
+            save_capture,
+            discard_capture,
+            set_flags,
+            clear_buttons,
+            set_mic_volume,
             set_volume,
             set_muted,
             set_output,
+            set_input,
+            test_output,
+            test_input,
             hide_panel,
+            quit_app,
+            set_theme,
             open_config_folder
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running MacroPad");
+        .build(tauri::generate_context!())
+        .expect("error while building MacroPad")
+        .run(|handle, event| {
+            // However the app closes, the system sound must not stay in the cable.
+            if let tauri::RunEvent::Exit = event {
+                if let Some(shared) = handle.try_state::<Shared>() {
+                    if let Ok(mut app) = shared.lock() {
+                        release_enhancer(&mut app);
+                    }
+                }
+            }
+        });
 }

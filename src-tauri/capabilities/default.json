@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Permissions for the main panel window",
   "windows": ["main"],
-  "permissions": ["core:default", "positioner:default"]
+  "permissions": ["core:default", "core:window:allow-start-dragging", "positioner:default"]
 }

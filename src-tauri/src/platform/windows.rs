@@ -1,6 +1,6 @@
 //! Audio control on Windows through WASAPI.
 
-use super::{scalar_from_steps, steps_from_scalar, AudioState, OutputDevice, SystemAudio};
+use super::{scalar_from_steps, steps_from_scalar, AudioState, AudioDevice, SystemAudio};
 use std::io::{Error, ErrorKind};
 use windows::core::{PCWSTR, PWSTR, Result};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
@@ -13,6 +13,9 @@ use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 /// COM objects are not `Send`, so the state holds nothing and every call creates
 /// its own enumerator. Creating one is cheap.
 pub struct PlatformAudio;
+
+/// The output volume and mute act on, when not the default one.
+static CONTROLLED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// Name of the event emitted to the UI whenever the audio state changes.
 const CLSCTX_ALL_VALUE: CLSCTX = CLSCTX_ALL;
@@ -46,24 +49,6 @@ fn propvariant_to_string(value: &windows::Win32::System::Com::StructuredStorage:
     }
 }
 
-/// Reports whether a window of this application is in the foreground.
-///
-/// Windows reports a focus loss when focus moves into the panel's own web
-/// content, because that content lives in a child window. Asking the system
-/// who is in the foreground tells the two cases apart.
-pub fn app_is_foreground() -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
-    unsafe {
-        let foreground = GetForegroundWindow();
-        if foreground.is_invalid() {
-            return false;
-        }
-        let mut process_id = 0u32;
-        GetWindowThreadProcessId(foreground, Some(&mut process_id));
-        process_id == std::process::id()
-    }
-}
-
 impl PlatformAudio {
     pub fn new() -> std::io::Result<Self> {
         // Fails when the audio service is unavailable.
@@ -76,36 +61,28 @@ impl PlatformAudio {
     }
 
     unsafe fn endpoint_volume() -> Result<IAudioEndpointVolume> {
-        Self::default_endpoint()?.Activate(CLSCTX_ALL, None)
+        let controlled = CONTROLLED.lock().ok().and_then(|id| id.clone());
+        let device = match controlled {
+            Some(id) => {
+                let wide: Vec<u16> = id.encode_utf16().chain(Some(0)).collect();
+                enumerator()?.GetDevice(PCWSTR(wide.as_ptr()))?
+            }
+            None => Self::default_endpoint()?,
+        };
+        device.Activate(CLSCTX_ALL, None)
+    }
+
+    unsafe fn mic_volume() -> Result<IAudioEndpointVolume> {
+        enumerator()?.GetDefaultAudioEndpoint(eCapture, eConsole)?.Activate(CLSCTX_ALL, None)
     }
 }
 
 impl SystemAudio for PlatformAudio {
     fn state(&self) -> std::io::Result<AudioState> {
         unsafe {
-            let default_id = Self::default_endpoint()
-                .and_then(|d| d.GetId())
-                .map(pwstr_to_string)
-                .unwrap_or_default();
-
-            let endpoints = enumerator()
-                .and_then(|e| e.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE))
-                .map_err(|e| io_err("could not list audio outputs", e))?;
-            let count = endpoints.GetCount().map_err(|e| io_err("could not count audio outputs", e))?;
-            let mut outputs = Vec::new();
-            for index in 0..count {
-                let Ok(device) = endpoints.Item(index) else { continue };
-                let Ok(raw_id) = device.GetId() else { continue };
-                let id = pwstr_to_string(raw_id);
-                let name = device
-                    .OpenPropertyStore(STGM_READ)
-                    .and_then(|store: IPropertyStore| store.GetValue(&PKEY_Device_FriendlyName))
-                    .ok()
-                    .and_then(|value| propvariant_to_string(&value))
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or_else(|| id.clone());
-                outputs.push(OutputDevice { is_default: id == default_id, id, name });
-            }
+            let outputs = devices(eRender).map_err(|e| io_err("could not list audio outputs", e))?;
+            // A machine without a microphone still has working outputs.
+            let inputs = devices(eCapture).unwrap_or_default();
 
             // The default endpoint may be missing when no output is connected.
             let (steps, muted) = Self::endpoint_volume()
@@ -116,7 +93,18 @@ impl SystemAudio for PlatformAudio {
                 })
                 .unwrap_or((0, false));
 
-            Ok(AudioState { steps, muted, outputs })
+            let balance = Self::endpoint_volume()
+                .and_then(|volume| {
+                    if volume.GetChannelCount()? < 2 {
+                        return Ok(None);
+                    }
+                    Ok(Some(super::balance_from_levels(volume.GetChannelVolumeLevelScalar(0)?, volume.GetChannelVolumeLevelScalar(1)?)))
+                })
+                .unwrap_or(None);
+            let mic_steps = Self::mic_volume().and_then(|volume| volume.GetMasterVolumeLevelScalar()).ok().map(steps_from_scalar);
+            let mut state = AudioState { steps, muted, outputs, inputs, balance, mic_steps };
+            super::sort_devices(&mut state);
+            Ok(state)
         }
     }
 
@@ -139,13 +127,74 @@ impl SystemAudio for PlatformAudio {
     fn set_default_output(&self, id: &str) -> std::io::Result<()> {
         set_default_endpoint(id)
     }
+
+    fn set_default_input(&self, id: &str) -> std::io::Result<()> {
+        // A recording device id carries its own direction, so the same call applies.
+        set_default_endpoint(id)
+    }
+
+    fn set_balance(&self, balance: i8) -> std::io::Result<()> {
+        unsafe {
+            let volume = Self::endpoint_volume().map_err(|e| io_err("no audio output is available", e))?;
+            if volume.GetChannelCount().map_err(|e| io_err("could not read the channels", e))? < 2 {
+                return Err(io_err("balance needs a stereo output", "mono device"));
+            }
+            let master = volume.GetMasterVolumeLevelScalar().map_err(|e| io_err("could not read the volume", e))?;
+            let (left, right) = super::channel_levels(master, balance);
+            volume.SetChannelVolumeLevelScalar(0, left, std::ptr::null()).map_err(|e| io_err("could not set the balance", e))?;
+            volume.SetChannelVolumeLevelScalar(1, right, std::ptr::null()).map_err(|e| io_err("could not set the balance", e))
+        }
+    }
+
+    fn control_output(&self, id: Option<&str>) {
+        if let Ok(mut controlled) = CONTROLLED.lock() {
+            *controlled = id.map(str::to_string);
+        }
+    }
+
+    fn set_mic_steps(&self, steps: u8) -> std::io::Result<()> {
+        unsafe {
+            let volume = Self::mic_volume().map_err(|e| io_err("no microphone is available", e))?;
+            volume
+                .SetMasterVolumeLevelScalar(scalar_from_steps(steps), std::ptr::null())
+                .map_err(|e| io_err("could not set the microphone volume", e))
+        }
+    }
+}
+
+/// Lists the active devices of one direction (`eRender` for outputs, `eCapture`
+/// for microphones) and marks the system default.
+unsafe fn devices(flow: EDataFlow) -> Result<Vec<AudioDevice>> {
+    let enumerator = enumerator()?;
+    let default_id = enumerator
+        .GetDefaultAudioEndpoint(flow, eConsole)
+        .and_then(|d| d.GetId())
+        .map(pwstr_to_string)
+        .unwrap_or_default();
+    let endpoints = enumerator.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)?;
+    let mut list = Vec::new();
+    for index in 0..endpoints.GetCount()? {
+        let Ok(device) = endpoints.Item(index) else { continue };
+        let Ok(raw_id) = device.GetId() else { continue };
+        let id = pwstr_to_string(raw_id);
+        let name = device
+            .OpenPropertyStore(STGM_READ)
+            .and_then(|store: IPropertyStore| store.GetValue(&PKEY_Device_FriendlyName))
+            .ok()
+            .and_then(|value| propvariant_to_string(&value))
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| id.clone());
+        list.push(AudioDevice { is_default: id == default_id, id, name });
+    }
+    Ok(list)
 }
 
 /// Switches the default output device.
 ///
 /// Windows exposes no documented API for this. Every application that does it
 /// (SoundSwitch, EarTrumpet) calls the undocumented `IPolicyConfig` interface,
-/// defined here with the vtable layout it has had since Windows 7.
+/// defined here with the vtable layout it has had since Windows 7. The method
+/// order is the contract: every slot must be declared, used or not.
 // The interface method names must match the COM interface, so snake case is not used.
 #[allow(non_snake_case)]
 fn set_default_endpoint(id: &str) -> std::io::Result<()> {
@@ -155,7 +204,8 @@ fn set_default_endpoint(id: &str) -> std::io::Result<()> {
         fn GetDeviceFormat(&self, device: PCWSTR, _flags: i32, format: *mut *mut std::ffi::c_void) -> Result<()>;
         fn ResetDeviceFormat(&self, device: PCWSTR) -> Result<()>;
         fn SetDeviceFormat(&self, device: PCWSTR, _old: *mut std::ffi::c_void, new: *mut std::ffi::c_void) -> Result<()>;
-        fn SetProcessingFormat(&self, device: PCWSTR, format: *mut std::ffi::c_void) -> Result<()>;
+        fn GetProcessingPeriod(&self, device: PCWSTR, _flags: i32, default: *mut i64, minimum: *mut i64) -> Result<()>;
+        fn SetProcessingPeriod(&self, device: PCWSTR, period: *mut i64) -> Result<()>;
         fn GetShareMode(&self, device: PCWSTR, mode: *mut std::ffi::c_void) -> Result<()>;
         fn SetShareMode(&self, device: PCWSTR, mode: *mut std::ffi::c_void) -> Result<()>;
         fn GetPropertyValue(&self, device: PCWSTR, key: *const std::ffi::c_void, value: *mut std::ffi::c_void) -> Result<()>;
@@ -185,27 +235,57 @@ fn set_default_endpoint(id: &str) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
+    /// Re-selecting the current defaults goes through the same system call as a
+    /// real switch without changing what the machine is using.
+    #[test]
+    fn balance_and_microphone_volume_round_trip() {
+        let audio = PlatformAudio::new().unwrap();
+        let before = audio.state().unwrap();
+        // Writing back the current values changes nothing audible.
+        match before.balance {
+            Some(balance) => audio.set_balance(balance).unwrap(),
+            // A mono output has no balance and must refuse one.
+            None => assert!(audio.set_balance(0).is_err()),
+        }
+        if let Some(steps) = before.mic_steps {
+            audio.set_mic_steps(steps).unwrap();
+        }
+        let after = audio.state().unwrap();
+        // The volume itself is left out: the self-test running in parallel moves it.
+        assert_eq!((after.balance, after.mic_steps), (before.balance, before.mic_steps));
+        println!("balance {:?} mic {:?}", after.balance, after.mic_steps);
+    }
+
+    #[test]
+    fn reselecting_the_default_devices_is_accepted() {
+        let audio = PlatformAudio::new().unwrap();
+        let before = audio.state().unwrap();
+        if let Some(output) = before.outputs.iter().find(|d| d.is_default) {
+            audio.set_default_output(&output.id).unwrap();
+        }
+        if let Some(input) = before.inputs.iter().find(|d| d.is_default) {
+            audio.set_default_input(&input.id).unwrap();
+        }
+        let after = audio.state().unwrap();
+        assert_eq!(after.outputs, before.outputs);
+        assert_eq!(after.inputs, before.inputs);
+    }
+
+    #[test]
+    fn lists_microphones_with_at_most_one_default() {
+        let state = PlatformAudio::new().unwrap().state().unwrap();
+        assert!(state.inputs.iter().filter(|device| device.is_default).count() <= 1);
+        let output_ids: Vec<&str> = state.outputs.iter().map(|d| d.id.as_str()).collect();
+        assert!(state.inputs.iter().all(|device| !output_ids.contains(&device.id.as_str())));
+        eprintln!("{} microphone(s): {:?}", state.inputs.len(), state.inputs.iter().map(|d| &d.name).collect::<Vec<_>>());
+    }
+
     /// Exercises the real Windows audio endpoints and leaves the volume as it found it.
     #[test]
     fn controls_the_real_audio_output() {
         let audio = PlatformAudio::new().unwrap();
-        let before = audio.state().unwrap();
-        if before.outputs.is_empty() {
-            return;
-        }
-        assert_eq!(before.outputs.iter().filter(|device| device.is_default).count(), 1);
-
-        let target = if before.steps == 4 { 6 } else { 4 };
-        audio.set_steps(target).unwrap();
-        assert_eq!(audio.state().unwrap().steps, target);
-
-        audio.set_muted(!before.muted).unwrap();
-        assert_eq!(audio.state().unwrap().muted, !before.muted);
-
-        audio.set_muted(before.muted).unwrap();
-        audio.set_steps(before.steps).unwrap();
-        let after = audio.state().unwrap();
-        assert_eq!((after.steps, after.muted), (before.steps, before.muted));
-        assert_eq!(after.outputs, before.outputs);
+        let report = super::super::audio_self_check(&audio).unwrap();
+        eprintln!("{report}");
     }
 }
+

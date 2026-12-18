@@ -45,6 +45,10 @@ body {
 
 .deck {
   width: 724px;
+  /* The panel never changes size: the body takes whatever height is left. */
+  height: calc(100vh - 24px);
+  display: flex;
+  flex-direction: column;
   padding: 18px 22px 14px;
   border-radius: 28px;
   background:
@@ -77,22 +81,230 @@ body {
   box-shadow: 0 0 8px var(--accent-glow);
 }
 
+.brand-name {
+  flex: 1;
+}
+
+.window-controls {
+  display: flex;
+  gap: 6px;
+}
+
+.window-button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #2c2c31, #1d1d20);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 2px 4px rgba(0, 0, 0, 0.6);
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.window-button svg {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 0;
+  /* Clicks land on the button itself, which carries the drag region. */
+  pointer-events: none;
+}
+
+.window-button:hover {
+  color: var(--text);
+}
+
+.window-button:active {
+  transform: translateY(1px);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.7);
+}
+
+.window-button svg.line-icon {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.window-button.theme .icon-to-dark,
+:root[data-theme="light"] .window-button.theme .icon-to-light {
+  display: none;
+}
+
+:root[data-theme="light"] .window-button.theme .icon-to-dark {
+  display: block;
+}
+
+.window-button.move {
+  cursor: move;
+}
+
+.window-button.close:hover {
+  color: #fff;
+  background: linear-gradient(180deg, #d9425f, #a8243f);
+}
+
 /* ---------- Display strip ---------- */
 
 .screen {
-  height: 54px;
+  flex: none;
   padding: 0 18px;
   border-radius: 10px;
-  display: grid;
-  grid-template-columns: minmax(0, 1.2fr) auto minmax(0, 1fr);
-  align-items: center;
-  gap: 14px;
   background: linear-gradient(#0b0c0d, #15181a);
   box-shadow:
     inset 0 3px 8px rgba(0, 0, 0, 0.95),
     inset 0 0 0 1px rgba(255, 255, 255, 0.035),
     0 1px 0 rgba(255, 255, 255, 0.05);
   color: #d9f7ff;
+}
+
+.screen-row {
+  height: 54px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+}
+
+/* Output and microphone choice, shown inside the display on the Home tab. */
+.routing {
+  display: none;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  padding: 8px 0 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.screen[hidden] {
+  display: none;
+}
+
+.screen.show-routing .routing {
+  display: grid;
+}
+
+.routing-group {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.routing-group legend {
+  padding: 0;
+  margin-bottom: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #6f8790;
+}
+
+.routing-list {
+  max-height: 84px;
+  overflow-y: auto;
+}
+
+.routing-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.routing-row .routing-option {
+  flex: 1;
+  min-width: 0;
+}
+
+.routing-test {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #6f8790;
+  cursor: pointer;
+}
+
+.routing-test svg {
+  width: 11px;
+  height: 11px;
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 0;
+}
+
+.routing-test svg rect,
+.routing-test svg path:only-child {
+  stroke-width: 0;
+}
+
+.routing-test svg path + path,
+.routing-test svg rect + path {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.routing-test:hover {
+  color: var(--accent);
+  background: rgba(54, 199, 235, 0.14);
+}
+
+.routing-test.is-busy {
+  color: var(--accent);
+  animation: routing-pulse 0.8s ease-in-out infinite alternate;
+}
+
+@keyframes routing-pulse {
+  from { opacity: 1; }
+  to { opacity: 0.35; }
+}
+
+.routing-option {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 0;
+  font-size: 11px;
+  color: #9fb8c0;
+  cursor: pointer;
+}
+
+.routing-option span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.routing-option input {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.routing-option.is-current {
+  color: #d9f7ff;
+}
+
+.routing-empty {
+  font-size: 11px;
+  color: #6f8790;
 }
 
 .screen-cell {
@@ -163,17 +375,63 @@ body {
 /* ---------- Keys ---------- */
 
 .body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   margin-top: 14px;
 }
 
 .keys {
+  flex: 1;
+  min-height: 0;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(2, 1fr);
   gap: 14px;
 }
 
+/* Key tabs: a 4 x 4 grid of smaller keys that fills the whole body. */
+.keys.grid {
+  grid-template-columns: repeat(4, 1fr);
+  grid-template-rows: repeat(4, 1fr);
+  gap: 10px;
+}
+
+.keys.grid .socket {
+  padding: 4px;
+  border-radius: 15px;
+}
+
+.keys.grid .key {
+  gap: 3px;
+  border-radius: 12px;
+}
+
+.keys.grid .key-icon,
+.keys.grid .key-icon img {
+  width: 30px;
+  height: 30px;
+}
+
+.keys.grid .key-icon svg {
+  width: 24px;
+  height: 24px;
+}
+
+.keys.grid .monogram {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.keys.grid .key-title {
+  font-size: 10px;
+}
+
 .socket {
-  aspect-ratio: 1.32;
+  min-height: 0;
   padding: 5px;
   border-radius: 19px;
   background: var(--socket);
@@ -308,6 +566,7 @@ body {
 /* ---------- Knob tray ---------- */
 
 .tray {
+  flex: none;
   margin-top: 14px;
   height: 96px;
   padding: 0 24px;
@@ -339,6 +598,83 @@ body {
   box-shadow:
     0 7px 12px rgba(0, 0, 0, 0.75),
     inset 0 1px 1px rgba(255, 255, 255, 0.12);
+}
+
+/* Numbers 0 to 10 printed around the volume knob. */
+.knob-unit.volume {
+  flex-direction: row;
+  gap: 12px;
+}
+
+.knob-dial {
+  /* The numbers reach higher above the knob than below it; this centres them in the tray. */
+  margin-top: 12px;
+  position: relative;
+  width: 92px;
+  height: 92px;
+  display: grid;
+  place-items: center;
+}
+
+.knob-mark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 16px;
+  margin: -6px 0 0 -8px;
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 12px;
+  text-align: center;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.knob-mark.on {
+  color: var(--accent);
+  text-shadow: 0 0 6px var(--accent-glow);
+}
+
+.knob-dial.is-muted .knob-mark.on {
+  color: var(--danger);
+  text-shadow: none;
+}
+
+.knob-dial .knob-ring {
+  --size: 62px;
+}
+
+.knob-readout {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  /* A fixed width keeps the knobs beside it from moving when the text changes. */
+  width: 64px;
+}
+
+.knob-badge {
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--danger);
+  visibility: hidden;
+}
+
+.knob-readout.is-muted .knob-badge {
+  visibility: visible;
+}
+
+.knob-value {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text);
+}
+
+.knob-readout.is-muted .knob-value {
+  color: var(--danger);
 }
 
 .knob-ring.mini {
@@ -399,9 +735,11 @@ body {
 /* ---------- Tabs ---------- */
 
 .tabs {
+  flex: none;
   display: flex;
   gap: 8px;
-  margin-top: 14px;
+  /* The tabs sit right under the title bar, above the display. */
+  margin-bottom: 12px;
 }
 
 .tab {
@@ -469,8 +807,10 @@ body {
 /* ---------- Config panel ---------- */
 
 .editor {
+  height: 100%;
+  overflow-y: auto;
   display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 
@@ -538,8 +878,60 @@ body {
 
 .slot-picker {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(8, 1fr);
   gap: 6px;
+}
+
+/* Miniature keys: picture or icon with the key number in a corner. */
+.slot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background-size: cover !important;
+  background-position: center !important;
+}
+
+.slot-picker .slot {
+  height: 52px;
+}
+
+.slot-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+}
+
+.slot-icon img,
+.slot-icon svg {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.slot-icon svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+.slot-icon .monogram {
+  font-size: 13px;
+}
+
+.slot-number {
+  position: absolute;
+  left: 4px;
+  bottom: 2px;
+  font-size: 9px;
+  opacity: 0.85;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+
+.slot:not(.is-set) .slot-number {
+  position: static;
+  font-size: 11px;
 }
 
 .slot {
@@ -557,8 +949,47 @@ body {
     0 2px 4px rgba(0, 0, 0, 0.5);
 }
 
+/* A key that already does something: violet, so free keys stand apart. */
 .slot.is-set {
+  color: #f3ecff;
+  background: linear-gradient(#6d4bd8, #4a2fa6);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 2px 4px rgba(0, 0, 0, 0.5);
+}
+
+:root[data-theme="light"] .slot.is-set {
+  color: #fff;
+  background: linear-gradient(#8a6cf0, #5b3fc4);
+}
+
+.transfer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(54, 199, 235, 0.35);
+  font-size: 12px;
   color: var(--text);
+}
+
+.transfer[hidden] {
+  display: none;
+}
+
+.transfer span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.transfer .btn {
+  flex: none;
+  padding: 0 14px;
 }
 
 .slot.is-active {
@@ -680,4 +1111,808 @@ body {
 
 .toast.is-error {
   color: #ffd0d9;
+}
+
+/* ---------- Light theme ---------- */
+/* The same device in a light grey finish. Coloured keys keep their colours. */
+
+:root[data-theme="light"] {
+  --page: #c9cbd0;
+  --body-top: #f4f5f7;
+  --body-mid: #e6e7eb;
+  --body-bottom: #d9dbe0;
+  --socket: #b9bcc3;
+  --key-empty-top: #f7f8fa;
+  --key-empty-bottom: #e3e5e9;
+  --text: #1d1e22;
+  --text-dim: #4f525b;
+  --text-faint: #80838c;
+  --accent: #0d93c2;
+  --accent-glow: rgba(13, 147, 194, 0.4);
+  --danger: #d8345a;
+}
+
+:root[data-theme="light"] body {
+  background: radial-gradient(ellipse at 50% 0%, #e2e4e8 0%, var(--page) 70%);
+}
+
+:root[data-theme="light"] .deck {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 -3px 8px rgba(0, 0, 0, 0.12),
+    0 30px 60px rgba(0, 0, 0, 0.25),
+    0 8px 18px rgba(0, 0, 0, 0.18);
+}
+
+:root[data-theme="light"] .window-button,
+:root[data-theme="light"] .tab,
+:root[data-theme="light"] .btn,
+:root[data-theme="light"] .slot {
+  background: linear-gradient(#fbfbfc, #dfe1e6);
+  box-shadow:
+    inset 0 1px 0 #fff,
+    0 2px 4px rgba(0, 0, 0, 0.18);
+}
+
+:root[data-theme="light"] .tab.is-active {
+  background: linear-gradient(#e4e6ea, #d4d7dc);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.15);
+}
+
+:root[data-theme="light"] .slot.is-active,
+:root[data-theme="light"] .btn-primary {
+  color: #fff;
+  background: linear-gradient(#4cc7ee, #1592c0);
+}
+
+/* The display reads like a backlit light LCD in the light theme. */
+:root[data-theme="light"] .screen {
+  background: linear-gradient(#eef3f5, #dde6ea);
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.18),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+  color: #16323c;
+}
+
+:root[data-theme="light"] .screen-text,
+:root[data-theme="light"] .screen-icon {
+  color: #16323c;
+  fill: #16323c;
+  text-shadow: none;
+}
+
+:root[data-theme="light"] .seg {
+  background: #c5d1d6;
+}
+
+:root[data-theme="light"] .screen.is-muted {
+  color: var(--danger);
+}
+
+:root[data-theme="light"] .screen.is-muted .screen-text {
+  color: var(--danger);
+}
+
+:root[data-theme="light"] .routing {
+  border-top-color: rgba(0, 0, 0, 0.08);
+}
+
+:root[data-theme="light"] .routing-group legend,
+:root[data-theme="light"] .routing-empty {
+  color: #5d7179;
+}
+
+:root[data-theme="light"] .routing-option {
+  color: #3c5058;
+}
+
+:root[data-theme="light"] .routing-option.is-current {
+  color: #0b2530;
+  font-weight: 600;
+}
+
+:root[data-theme="light"] .routing-test {
+  background: rgba(0, 0, 0, 0.06);
+  color: #5d7179;
+}
+
+:root[data-theme="light"] .socket {
+  box-shadow:
+    inset 0 3px 6px rgba(0, 0, 0, 0.3),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.6);
+}
+
+:root[data-theme="light"] .key {
+  box-shadow:
+    0 4px 8px rgba(0, 0, 0, 0.22),
+    0 10px 16px rgba(0, 0, 0, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    inset 0 -10px 16px rgba(0, 0, 0, 0.06);
+}
+
+:root[data-theme="light"] .key.is-empty:hover {
+  --key-top: #ffffff;
+  --key-bottom: #eceef1;
+}
+
+:root[data-theme="light"] .key.is-drop-target {
+  --key-top: #c6ecf8;
+  --key-bottom: #9fdcf0;
+}
+
+:root[data-theme="light"] .key:not(.is-empty) {
+  color: #fff;
+}
+
+:root[data-theme="light"] .key.is-empty .key-title {
+  text-shadow: none;
+}
+
+:root[data-theme="light"] .tray,
+:root[data-theme="light"] .panel {
+  background: linear-gradient(#d3d6db, #e2e4e8);
+  box-shadow:
+    inset 0 4px 10px rgba(0, 0, 0, 0.18),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.7);
+}
+
+:root[data-theme="light"] .knob-ring {
+  background: repeating-conic-gradient(#9a9da4 0 5deg, #cfd2d7 5deg 10deg);
+  box-shadow:
+    0 5px 10px rgba(0, 0, 0, 0.25),
+    inset 0 1px 1px rgba(255, 255, 255, 0.6);
+}
+
+:root[data-theme="light"] .knob {
+  background: radial-gradient(circle at 38% 32%, #ffffff, #e4e6ea 60%, #c9ccd2);
+  box-shadow:
+    inset 0 2px 3px rgba(255, 255, 255, 0.9),
+    inset 0 -8px 12px rgba(0, 0, 0, 0.12);
+}
+
+:root[data-theme="light"] .control {
+  border-color: #c4c7cd;
+  background: #ffffff;
+  color: var(--text);
+}
+
+:root[data-theme="light"] .device {
+  background: #ffffff;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.15);
+}
+
+/* ---------- Reordering keys ---------- */
+
+.key.is-dragging {
+  position: relative;
+  z-index: 5;
+  opacity: 0.85;
+  transition: none;
+  cursor: grabbing;
+  pointer-events: none;
+}
+
+.key.is-reorder-target {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* ---------- Scrollbars ---------- */
+/* Thin and flat, in the colours of the device, instead of the system ones. */
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-button {
+  display: none;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+:root[data-theme="light"] ::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.2);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+:root[data-theme="light"] .seg.on {
+  background: linear-gradient(#3cc4ec, #0d86b5);
+  box-shadow: 0 0 6px rgba(13, 134, 181, 0.35);
+}
+
+.field-hint {
+  margin: -2px 0 12px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-faint);
+}
+
+/* ---------- Clickable display ---------- */
+
+.speaker {
+  display: grid;
+  place-items: center;
+  padding: 2px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.speaker:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.speaker .sound-cross {
+  display: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.speaker.is-muted .sound-waves {
+  display: none;
+}
+
+.speaker.is-muted .sound-cross {
+  display: inline;
+}
+
+.seg {
+  cursor: pointer;
+}
+
+.seg:hover {
+  filter: brightness(1.35);
+}
+
+/* "Volume 9/10" and "Volume 10/10" take the same room, so the strip never shifts. */
+#volume-label {
+  min-width: 84px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Keys with a picture ---------- */
+
+.key.has-picture {
+  justify-content: flex-end;
+  padding: 0;
+  overflow: hidden;
+  background-size: cover;
+  background-position: center;
+}
+
+.key.has-picture .key-title {
+  width: 100%;
+  padding: 14px 6px 6px;
+  color: #fff;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.78));
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+
+/* ---------- Edit and clear tools on a key ---------- */
+
+.socket {
+  position: relative;
+}
+
+.key-tools {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.socket:hover .key-tools {
+  opacity: 1;
+}
+
+.key-tool {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.key-tool svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.key-tool-edit:hover {
+  background: #1d8fd1;
+}
+
+.key-tool-clear:hover {
+  background: #d23c5a;
+}
+
+.knob-mini-value {
+  font-size: 10px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+  min-height: 12px;
+}
+
+.knob-unit.is-disabled {
+  opacity: 0.45;
+}
+
+.knob-ring.mini .knob {
+  cursor: ns-resize;
+}
+
+/* ---------- Key flags and multi-selection ---------- */
+
+.key-tool.is-on {
+  opacity: 1;
+}
+
+.key-tools:has(.is-on) {
+  opacity: 1;
+}
+
+.socket:not(:hover) .key-tool:not(.is-on) {
+  display: none;
+}
+
+.key-tool-favorite.is-on {
+  color: #ffd34d;
+}
+
+.key-tool-favorite.is-on svg {
+  fill: #ffd34d;
+}
+
+.key-tool-lock.is-on {
+  color: #ffb02e;
+}
+
+.key-tool-favorite:hover {
+  background: #b8860b;
+}
+
+.key-tool-lock:hover {
+  background: #8a5a12;
+}
+
+.field-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.field-head label {
+  flex: 1;
+}
+
+.key-bar {
+  display: flex;
+  gap: 6px;
+}
+
+.btn-small {
+  height: 24px;
+  padding: 0 10px;
+  font-size: 10px;
+}
+
+.btn-small[hidden] {
+  display: none;
+}
+
+.btn-small.is-on {
+  color: #0b1a22;
+  background: linear-gradient(#7fe0ff, #36c7eb);
+}
+
+.btn-danger:not(:disabled) {
+  color: #fff;
+  background: linear-gradient(#e0566f, #b52c47);
+}
+
+.btn-small:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.slot-check {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: 1.5px solid rgba(255, 255, 255, 0.75);
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.slot-check:empty {
+  display: none;
+}
+
+.slot-check svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: transparent;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.slot-check.is-checked {
+  border-color: #36c7eb;
+  background: #36c7eb;
+}
+
+.slot-check.is-checked svg {
+  stroke: #0b1a22;
+}
+
+.slot-check.is-locked {
+  border-color: transparent;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.slot-check.is-locked svg {
+  stroke: #ffb02e;
+  stroke-width: 2;
+}
+
+.btn-small {
+  white-space: nowrap;
+}
+
+.slot.is-drop-target {
+  outline: 2px solid #36c7eb;
+  outline-offset: 2px;
+}
+
+/* The small Config buttons keep their dark look in the light theme, where a
+   light version would vanish into the background. */
+:root[data-theme="light"] .btn-small {
+  color: #e8e8ee;
+  background: linear-gradient(#3a3a42, #232328);
+}
+
+:root[data-theme="light"] .btn-small.is-on {
+  color: #0b1a22;
+  background: linear-gradient(#7fe0ff, #36c7eb);
+}
+
+:root[data-theme="light"] .btn-danger:not(:disabled) {
+  color: #fff;
+  background: linear-gradient(#e0566f, #b52c47);
+}
+
+/* Icons in the miniatures always fit their box, whatever the picture size. */
+.slot-icon img {
+  max-width: 100%;
+  max-height: 100%;
+}
+
+
+
+/* ---------- Panel buttons and narrow action list in Config ---------- */
+
+.row.panel-row > :first-child {
+  flex: 1;
+}
+
+.row.panel-row > :last-child {
+  flex: none;
+}
+
+.segmented {
+  display: flex;
+  gap: 4px;
+}
+
+.segmented button {
+  flex: 1;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+  color: #c9c9d2;
+  background: linear-gradient(#2a2a30, #1c1c20);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 2px 4px rgba(0, 0, 0, 0.5);
+}
+
+.segmented button.is-active {
+  color: #0b1a22;
+  background: linear-gradient(#7fe0ff, #36c7eb);
+}
+
+#field-action {
+  width: auto;
+}
+
+.knob-dial.knob-dial-mini {
+  width: 80px;
+  height: 80px;
+  margin-top: 4px;
+}
+
+/* ---------- Enhancer row in the display ---------- */
+
+.enhancer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(54, 199, 235, 0.15);
+}
+
+.enhancer:empty {
+  display: none;
+}
+
+.enhancer-power {
+  flex: none;
+  width: 96px;
+  white-space: nowrap;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid rgba(54, 199, 235, 0.4);
+  border-radius: 7px;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  color: #8fdcf2;
+  background: transparent;
+}
+
+.enhancer-power.is-on {
+  color: #0b1a22;
+  background: linear-gradient(#7fe0ff, #36c7eb);
+}
+
+.enhancer-power:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.enhancer-controls {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 8px;
+}
+
+.enhancer-controls.is-off {
+  opacity: 0.45;
+}
+
+.enhancer .segmented button {
+  height: 24px;
+  padding: 0 6px;
+  font-size: 9px;
+}
+
+.enhancer-boost {
+  flex: none;
+}
+
+.enhancer-preset {
+  flex: 1;
+  min-width: 0;
+}
+
+.enhancer .segmented {
+  gap: 3px;
+}
+
+.enhancer .segmented button {
+  padding: 0 4px;
+  letter-spacing: 0;
+}
+
+/* ---------- Layout fixes: everything stays inside the panel ---------- */
+
+.tray {
+  height: 112px;
+  gap: 36px;
+}
+
+/* Knobs with a scale sit like the volume knob: dial left, value and name right. */
+.knob-unit.with-scale {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.knob-dial.knob-dial-mini {
+  margin-top: 0;
+}
+
+.knob-side {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 64px;
+}
+
+.knob-side .knob-mini-value {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+/* The enhancer row wraps: switch and boost first, presets below, all centred. */
+.enhancer {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.enhancer-controls {
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  justify-content: center;
+  order: 2;
+}
+
+.enhancer-boost,
+.enhancer-preset {
+  flex: none;
+}
+
+.enhancer .segmented button {
+  flex: none;
+  padding: 0 8px;
+}
+
+.routing-list {
+  max-height: 110px;
+}
+
+.enhancer {
+  row-gap: 6px;
+  padding-bottom: 2px;
+}
+
+.enhancer-preset {
+  flex-basis: 100%;
+  justify-content: center;
+}
+
+.enhancer .segmented.is-off {
+  opacity: 0.45;
+}
+
+.screen {
+  padding-bottom: 12px;
+}
+
+/* Recording into an empty key: the stop button stays visible and the key pulses red. */
+.key-tool-record.is-on {
+  background: #d93838;
+}
+
+.socket:has(.key-tool-record.is-on) .key-tools {
+  opacity: 1;
+}
+
+.key.is-recording {
+  box-shadow: 0 0 0 2px #d93838, 0 0 14px rgba(217, 56, 56, 0.6);
+  animation: recording-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes recording-pulse {
+  50% {
+    box-shadow: 0 0 0 2px #d93838, 0 0 4px rgba(217, 56, 56, 0.2);
+  }
+}
+
+/* The site's icon centred on a social link's preview picture. */
+.key-badge {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 5px;
+  border-radius: 11px;
+  background: rgba(0, 0, 0, 0.55);
+  transform: translate(-50%, -60%);
+  pointer-events: none;
+}
+
+.key-badge img,
+.key-badge svg {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+/* Naming a capture: a small box over the panel. */
+.name-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.name-box {
+  display: grid;
+  gap: 10px;
+  width: 300px;
+  padding: 16px;
+  border-radius: 12px;
+  background: #1c1f24;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+  color: #e8eaed;
+}
+
+.name-box label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #9aa0a6;
+}
+
+.name-box input {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 7px;
+  font: inherit;
+  color: inherit;
+  background: #111316;
+}
+
+.name-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }

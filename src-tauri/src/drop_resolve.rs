@@ -42,38 +42,28 @@ pub fn resolve(paths: &[PathBuf]) -> Result<Dropped, DropError> {
             .to_string()
     };
     let unsupported = || DropError::Unsupported(name.to_string());
+    if !path.exists() {
+        return Err(unsupported());
+    }
 
-    // Windows application bundle.
+    // macOS application bundle.
     if path.is_dir() && name.to_ascii_lowercase().ends_with(".app") {
         let title = mac_app_title(path).unwrap_or_else(fallback_title);
         return Ok(Dropped {
             title,
             action: Action::Launch { target: path.to_string_lossy().to_string() },
-            icon_source: Some(path.join("Contents/Resources")),
+            icon_source: Some(path.to_path_buf()),
         });
     }
 
     match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()) {
-        Some(ext) if ext == "lnk" => {
-            let link = lnk::ShellLink::open(path).map_err(|_| DropError::Read(name.to_string()))?;
-            let target = link.link_info().as_ref().and_then(|info| info.local_base_path().clone());
-            let action = match target {
-                Some(target) => Action::Launch { target },
-                // Shortcuts without a local target (virtual folders, store apps) still launch.
-                None => Action::Launch { target: path.to_string_lossy().to_string() },
-            };
-            let title = link
-                .name()
-                .as_deref()
-                .filter(|n| !n.is_empty())
-                .map(|n| n.to_string())
-                .unwrap_or_else(fallback_title);
-            Ok(Dropped {
-                title,
-                action,
-                icon_source: Some(path.to_path_buf()),
-            })
-        }
+        // Windows shortcut. The system opens it with its own arguments and working
+        // folder, so the shortcut itself is the launch target and is never parsed.
+        Some(ext) if ext == "lnk" => Ok(Dropped {
+            title: fallback_title(),
+            action: Action::Launch { target: path.to_string_lossy().to_string() },
+            icon_source: Some(path.to_path_buf()),
+        }),
         // Windows internet shortcut: a text file with a "URL=" line.
         Some(ext) if ext == "url" => {
             let raw = std::fs::read_to_string(path).map_err(|_| DropError::Read(name.to_string()))?;
@@ -93,12 +83,23 @@ pub fn resolve(paths: &[PathBuf]) -> Result<Dropped, DropError> {
                 .ok_or_else(|| DropError::Read(name.to_string()))?;
             Ok(Dropped { title: fallback_title(), action: Action::Url { url }, icon_source: None })
         }
+        // Pictures open in the default viewer; the key shows them as its background.
+        Some(ext) if PICTURES.contains(&ext.as_str()) => Ok(Dropped {
+            title: fallback_title(),
+            action: Action::Launch { target: path.to_string_lossy().to_string() },
+            icon_source: None,
+        }),
         Some(ext) if LAUNCHABLE.contains(&ext.as_str()) => Ok(Dropped {
             title: fallback_title(),
             action: Action::Launch { target: path.to_string_lossy().to_string() },
             icon_source: Some(path.to_path_buf()),
         }),
-        Some(_) => Err(unsupported()),
+        // Documents, videos, scripts and anything else open with their default application.
+        Some(_) => Ok(Dropped {
+            title: fallback_title(),
+            action: Action::Launch { target: path.to_string_lossy().to_string() },
+            icon_source: Some(path.to_path_buf()),
+        }),
         // Files or folders without an extension (macOS binaries, folders) are opened as they are.
         None => Ok(Dropped {
             title: fallback_title(),
@@ -107,6 +108,8 @@ pub fn resolve(paths: &[PathBuf]) -> Result<Dropped, DropError> {
         }),
     }
 }
+
+const PICTURES: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
 
 const LAUNCHABLE: [&str; 5] = ["exe", "bat", "cmd", "appref-ms", "msc"];
 
@@ -117,6 +120,16 @@ fn mac_app_title(app: &Path) -> Option<String> {
         .into_iter()
         .find_map(|key| extract_xml_value(&plist, key))?;
     Some(key)
+}
+
+/// Extracts the web address from text dragged out of a browser: a link, an
+/// image, or a `text/uri-list`. Only `http` and `https` addresses count.
+pub fn url_from_text(text: &str) -> Option<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .find(|line| line.starts_with("http://") || line.starts_with("https://"))
+        .map(str::to_string)
 }
 
 /// Returns the text of the `<key>` element that follows `<key>{name}</key>`.
@@ -140,8 +153,35 @@ mod tests {
     }
 
     #[test]
+    fn links_dragged_from_a_browser_become_web_addresses() {
+        assert_eq!(url_from_text("https://www.clarin.com/politica/"), Some("https://www.clarin.com/politica/".to_string()));
+        // Browsers may send several lines (uri-list); the first address wins and comments are skipped.
+        assert_eq!(url_from_text("# comment\r\nhttps://a.com/img.png\r\nhttps://b.com"), Some("https://a.com/img.png".to_string()));
+        assert_eq!(url_from_text("  http://example.com  "), Some("http://example.com".to_string()));
+        assert_eq!(url_from_text("just some text"), None);
+        assert_eq!(url_from_text("file:///C:/notes.txt"), None);
+        assert_eq!(url_from_text(""), None);
+    }
+
+    #[test]
     fn empty_drop_is_rejected() {
         assert!(matches!(resolve(&[]), Err(DropError::Empty)));
+    }
+
+    #[test]
+    fn windows_shortcut_launches_itself_without_being_parsed() {
+        // Shortcut files vary widely; the system opens them, so their bytes are never parsed.
+        // These bytes made the former parser panic and abort the whole app.
+        let dir = temp_dir("lnk");
+        let path = dir.join("Google Chrome.lnk");
+        let mut bytes = vec![0x4C, 0, 0, 0];
+        bytes.extend_from_slice(&[0xFF; 573]);
+        std::fs::write(&path, bytes).unwrap();
+        let dropped = resolve(&[path.clone()]).unwrap();
+        assert_eq!(dropped.title, "Google Chrome");
+        assert!(matches!(dropped.action, Action::Launch { ref target } if target == &path.to_string_lossy()));
+        assert_eq!(dropped.icon_source, Some(path));
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
@@ -194,17 +234,27 @@ mod tests {
         let dropped = resolve(&[app.clone()]).unwrap();
         assert_eq!(dropped.title, "Pretty Name");
         assert!(matches!(dropped.action, Action::Launch { ref target } if target == &app.to_string_lossy()));
-        assert_eq!(dropped.icon_source, Some(app.join("Contents/Resources")));
+        assert_eq!(dropped.icon_source, Some(app.clone()));
         std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
-    fn unsupported_extension_is_rejected() {
-        let dir = temp_dir("txt");
-        let path = dir.join("notes.txt");
-        std::fs::write(&path, b"hi").unwrap();
-        assert!(matches!(resolve(&[path]), Err(DropError::Unsupported(_))));
+    fn any_existing_file_opens_with_its_default_application() {
+        let dir = temp_dir("docs");
+        for name in ["Budget.xlsx", "Report.docx", "Manual.pdf", "Talk.pptx", "Trip.mp4", "notes.txt", "run.bat"] {
+            let path = dir.join(name);
+            std::fs::write(&path, b"x").unwrap();
+            let dropped = resolve(&[path.clone()]).unwrap();
+            assert_eq!(dropped.title, name.rsplit_once('.').unwrap().0);
+            assert_eq!(dropped.action, Action::Launch { target: path.to_string_lossy().to_string() });
+        }
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_missing_file_is_rejected() {
+        let path = std::env::temp_dir().join("macropad-does-not-exist.pdf");
+        assert!(matches!(resolve(&[path]), Err(DropError::Unsupported(_))));
     }
 
     #[test]

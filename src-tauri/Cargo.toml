@@ -1,6 +1,6 @@
 [package]
 name = "macropad"
-version = "2026.1217.704"
+version = "2026.1218.1655"
 description = "Stream Deck style launcher pad for Windows and macOS"
 authors = ["Julio Cesar Corbaz"]
 license = "MIT"
@@ -21,20 +21,34 @@ tauri-plugin-positioner = { version = "2", features = ["tray-icon"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.9"
-lnk = "0.5"
 dirs = "6"
 log = "0.4"
+cpal = "0.18.2"
+ureq = "3.6.0"
+
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "ico", "bmp"] }
+mp3lame-encoder = "0.3.0"
+arboard = { version = "3", default-features = false, features = ["image-data"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Graphics",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_FileSystem",
     "Win32_Devices_FunctionDiscovery",
+    "Win32_Devices_Display",
     "Win32_Media_Audio_Endpoints",
     "Win32_System_Variant",
     "Win32_UI_WindowsAndMessaging",
     "Win32_Media_Audio",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
+    "Win32_System_Environment",
+    "Win32_System_Ole",
+    "Win32_System_SystemServices",
+    "Win32_System_Memory",
+    "Win32_System_DataExchange",
     "Win32_UI_Shell_PropertiesSystem",
 ] }
 windows-core = "0.61"

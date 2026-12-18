@@ -3,7 +3,7 @@
 
 // Outside the app (for example when previewing the panel in a browser) a small
 // stand-in provides sample data so the design can be checked without Rust.
-const { invoke, listen, convertFileSrc } =
+const { invoke, listen } =
   window.__TAURI__?.core && window.__TAURI__.event
     ? { ...window.__TAURI__.core, ...window.__TAURI__.event }
     : createPreviewBridge();
@@ -12,19 +12,30 @@ function createPreviewBridge() {
   const preview = {
     version: "preview",
     tabs: [
-      { id: "home", label: "Home" },
-      { id: "internet", label: "Internet" },
-      { id: "system", label: "System" },
-      { id: "macros", label: "Macros" },
-      { id: "config", label: "Config" },
+      { id: "home", label: "Home", slots: 6 },
+      { id: "favorites", label: "Favorites", slots: 16 },
+      { id: "internet", label: "Internet", slots: 16 },
+      { id: "system", label: "System", slots: 16 },
+      { id: "macros", label: "Macros", slots: 16 },
+      { id: "config", label: "Config", slots: 16 },
     ],
-    slots_per_tab: 6,
+    theme: "dark",
+    enhancer: {
+      settings: { enabled: false, output: "", boost: 1, preset: "flat", balance: 0 },
+      available: true,
+      presets: ["flat", "classic", "rock", "pop", "jazz", "voice", "bass", "treble"],
+      boosts: [1, 1.5, 2, 3, 5],
+    },
+    icons: {},
+    backgrounds: {},
+    favorites: [{ tab: "internet", slot: 1 }],
+    protected: ["home/0", "home/1", "home/2"],
     buttons: [
       { tab: "home", slot: 0, title: "Volume -", icon: null, action: { type: "volume_down" } },
       { tab: "home", slot: 1, title: "Volume +", icon: null, action: { type: "volume_up" } },
       { tab: "home", slot: 2, title: "Mute", icon: null, action: { type: "mute" } },
       { tab: "internet", slot: 0, title: "Chrome", icon: null, action: { type: "launch", target: "chrome.exe" } },
-      { tab: "internet", slot: 1, title: "Firefox", icon: null, action: { type: "launch", target: "firefox.exe" } },
+      { tab: "internet", slot: 1, title: "Firefox", icon: null, favorite: true, action: { type: "launch", target: "firefox.exe" } },
       { tab: "internet", slot: 2, title: "YouTube", icon: null, action: { type: "url", url: "https://youtube.com" } },
       { tab: "system", slot: 0, title: "Notepad", icon: null, action: { type: "launch", target: "notepad.exe" } },
     ],
@@ -36,23 +47,44 @@ function createPreviewBridge() {
         { id: "1", name: "Headphones (Bluetooth)", is_default: false },
         { id: "2", name: "TV (HDMI)", is_default: false },
       ],
+      inputs: [
+        { id: "10", name: "Microphone (Headset)", is_default: true },
+        { id: "11", name: "Webcam microphone", is_default: false },
+      ],
     },
   };
   return {
-    invoke: async (command) => (command === "get_state" ? preview : undefined),
+    invoke: async (command, args) => {
+      // The preview has no core; logging each call shows what the panel would ask for.
+      console.info("preview invoke", command, JSON.stringify(args ?? {}));
+      if (command === "set_theme") preview.theme = args.theme;
+      if (command === "move_button") return preview;
+      if (command === "set_flags" || command === "clear_buttons") return command === "clear_buttons" ? { state: preview, cleared: args.keys.length } : preview;
+      if (command === "set_enhancer") {
+        preview.enhancer.settings = args.settings;
+        return preview;
+      }
+      if (command === "set_balance" || command === "set_mic_volume") return null;
+      if (command === "transfer_button") return { state: preview, slot: 3 };
+      if (command === "test_output" || command === "test_input") await new Promise((done) => setTimeout(done, 800));
+      return command === "get_state" || command === "set_theme" ? preview : undefined;
+    },
     listen: () => () => {},
-    convertFileSrc: (path) => path,
   };
 }
 
 const VOLUME_STEPS = 10;
-const SLOTS_PER_TAB = 6;
+// Number of keys a tab holds, as the core reports it.
+function slotsOf(tabId) {
+  return state.tabs.find((tab) => tab.id === tabId)?.slots ?? 0;
+}
 const HINTS = {
-  home: "Click a key to run it. Drag the knob to set the volume.",
-  internet: "Click a key to run it. Drop a desktop shortcut onto an empty key.",
-  system: "Click a key to run it. Drop a desktop shortcut onto an empty key.",
+  home: "Click a key to run it. Drag the knob to set the volume; double-click it to mute.",
+  internet: "Click a key to run it. Drop a shortcut on the panel; drag a key to reorder.",
+  system: "Click a key to run it. Drop a shortcut on the panel; drag a key to reorder.",
   macros: "Macros run a sequence of actions. They are configured from the Config panel.",
-  config: "Pick a key, describe what it runs and save. Choose where the sound plays out.",
+  favorites: "Your starred keys from every panel. Click the star on any key to add it here.",
+  config: "Pick a key, describe what it runs and save.",
 };
 
 // Top and bottom colour of each key, cycling through the grid like a Stream Deck.
@@ -75,10 +107,17 @@ const state = {
   version: "",
   tabs: [],
   buttons: [],
-  audio: { steps: 0, muted: false, outputs: [] },
+  icons: {},
+  backgrounds: {},
+  favorites: [],
+  protected: [],
+  theme: "dark",
+  audio: { steps: 0, muted: false, outputs: [], inputs: [] },
 };
 let currentTab = "home";
-const editing = { tab: "internet", slot: 0 };
+// The key being edited, and the panel shown in the picker: a real panel or
+// "favorites", which lists starred keys of every panel.
+const editing = { tab: "internet", slot: 0, view: "internet" };
 
 const body = document.getElementById("body");
 const tabs = document.getElementById("tabs");
@@ -127,6 +166,11 @@ function renderScreen() {
     ...Array.from({ length: VOLUME_STEPS }, (_, index) => {
       const segment = document.createElement("span");
       segment.className = `seg${index < steps ? " on" : ""}`;
+      // Each segment is one step: clicking it sets the volume there. Clicking the
+      // top lit segment again turns it off, so the volume can reach zero.
+      const level = index + 1;
+      segment.title = `Volume ${level}`;
+      segment.addEventListener("click", () => setVolume(level === steps && !muted ? index : level));
       return segment;
     }),
   );
@@ -135,8 +179,166 @@ function renderScreen() {
     : `Volume ${steps}/${VOLUME_STEPS}`;
   document.getElementById("mute-label").textContent = muted ? "Sound off" : "Sound on";
   document.getElementById("output-name").textContent =
-    outputs.find((device) => device.is_default)?.name ?? "No output";
-  document.getElementById("screen").classList.toggle("is-muted", muted);
+    (state.enhancer?.settings.enabled
+      ? outputs.find((device) => device.id === state.enhancer.settings.output)
+      : outputs.find((device) => device.is_default)
+    )?.name ?? "No output";
+  const speaker = document.getElementById("speaker");
+  speaker.classList.toggle("is-muted", muted);
+  speaker.title = muted ? "Unmute" : "Mute";
+  const screen = document.getElementById("screen");
+  screen.classList.toggle("is-muted", muted);
+  // The display belongs to the audio panel, so only Home shows it.
+  screen.hidden = currentTab !== "home";
+  screen.classList.toggle("show-routing", currentTab === "home");
+  // While the enhancer runs, the system plays into the cable; the list shows
+  // the real device the enhanced sound goes to instead.
+  // The virtual cable never shows, on or off, so the list keeps its size.
+  const enhancer = state.enhancer?.settings;
+  const real = state.audio.outputs.filter((device) => !isCable(device));
+  const listed = enhancer?.enabled
+    ? real.map((device) => ({ ...device, is_default: device.id === enhancer.output }))
+    : real;
+  renderRouting("routing-outputs", "output", listed, "set_output", "No audio output found");
+  renderEnhancer();
+  renderRouting("routing-inputs", "input", state.audio.inputs ?? [], "set_input", "No microphone found");
+}
+
+// The test button beside each device tries it without making it the default:
+// an output plays a chime, a microphone records a few seconds and plays them back.
+const testing = new Set();
+
+function testButton(group, device) {
+  const isOutput = group === "output";
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = `routing-test${testing.has(device.id) ? " is-busy" : ""}`;
+  button.title = isOutput ? `Play a test sound on ${device.name}` : `Record 3 seconds from ${device.name} and play them back`;
+  button.setAttribute("aria-label", button.title);
+  button.innerHTML = isOutput
+    ? '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></svg>'
+    : '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4"/></svg>';
+  button.addEventListener("click", async () => {
+    if (testing.has(device.id)) return;
+    testing.add(device.id);
+    renderScreen();
+    show(isOutput ? `Playing a test sound on "${device.name}"` : `Recording from "${device.name}": speak now…`);
+    try {
+      await invoke(isOutput ? "test_output" : "test_input", { id: device.id, name: device.name });
+      if (!isOutput) show("Done. That was your microphone.");
+    } catch (error) {
+      show(String(error), true);
+    } finally {
+      testing.delete(device.id);
+      renderScreen();
+    }
+  });
+  return button;
+}
+
+// One radio button per device; choosing one makes it the system default.
+const isCable = (device) => device.name.startsWith("CABLE In");
+
+const PRESET_LABELS = {
+  flat: "Plano",
+  classic: "Clásica",
+  rock: "Rock",
+  pop: "Pop",
+  jazz: "Jazz",
+  voice: "Voz",
+  bass: "Graves+",
+  treble: "Agudos+",
+};
+
+// Enhancer: on/off, volume boost up to 500 % and an equaliser preset. Every
+// change is applied and saved at once.
+function renderEnhancer() {
+  const panel = document.getElementById("enhancer");
+  const info = state.enhancer;
+  if (!info) {
+    panel.replaceChildren();
+    return;
+  }
+  const settings = info.settings;
+  const apply = (change) => run("set_enhancer", { settings: { ...settings, ...change } });
+
+  const power = document.createElement("button");
+  power.type = "button";
+  power.className = `enhancer-power${settings.enabled ? " is-on" : ""}`;
+  power.textContent = "Ecualizador";
+  power.disabled = !info.available;
+  power.title = info.available
+    ? "Procesa todo el sonido del sistema: amplificación, ecualizador y balance. Agrega unos milisegundos de demora."
+    : "Necesita instalado el cable de audio virtual gratuito VB-Cable";
+  // Turning it on keeps the sound on the output chosen in the list.
+  power.addEventListener("click", () => {
+    if (settings.enabled) return apply({ enabled: false });
+    const chosen = state.audio.outputs.find((device) => device.is_default && !isCable(device));
+    apply({ enabled: true, ...(chosen ? { output: chosen.id } : {}) });
+  });
+
+  const boost = segmented(
+    info.boosts.map((value) => [String(value), `${Math.round(value * 100)}%`]),
+    String(settings.boost),
+  );
+  boost.classList.add("enhancer-boost");
+  boost.title = "Amplificación del volumen; un limitador evita que distorsione";
+  boost.addEventListener("change", () => apply({ boost: Number(boost.value) }));
+
+  const preset = segmented(
+    info.presets.map((name) => [name, PRESET_LABELS[name] ?? name]),
+    settings.preset,
+  );
+  preset.classList.add("enhancer-preset");
+  preset.addEventListener("change", () => apply({ preset: preset.value }));
+
+  // First line: switch and boost; second line: the presets. Dimmed while off.
+  for (const group of [boost, preset]) group.classList.toggle("is-off", !settings.enabled);
+  panel.replaceChildren(power, boost, preset);
+}
+
+function renderRouting(listId, group, devices, command, emptyText) {
+  const list = document.getElementById(listId);
+  if (devices.length === 0) {
+    const note = document.createElement("span");
+    note.className = "routing-empty";
+    note.textContent = emptyText;
+    list.replaceChildren(note);
+    return;
+  }
+  list.replaceChildren(
+    ...devices.map((device) => {
+      const option = document.createElement("label");
+      option.className = `routing-option${device.is_default ? " is-current" : ""}`;
+      option.title = device.name;
+      const radio = Object.assign(document.createElement("input"), {
+        type: "radio",
+        name: group,
+        value: device.id,
+        checked: device.is_default,
+      });
+      radio.addEventListener("change", async () => {
+        try {
+          await invoke(command, { id: device.id });
+          for (const other of devices) other.is_default = other.id === device.id;
+          // With the enhancer on, the chosen output is where its sound goes.
+          const enhancer = state.enhancer?.settings;
+          if (group === "output" && enhancer?.enabled) enhancer.output = device.id;
+          renderScreen();
+        } catch (error) {
+          show(String(error), true);
+          renderScreen();
+        }
+      });
+      const name = document.createElement("span");
+      name.textContent = device.name;
+      option.append(radio, name);
+      const row = document.createElement("div");
+      row.className = "routing-row";
+      row.append(option, testButton(group, device));
+      return row;
+    }),
+  );
 }
 
 function renderTabs() {
@@ -155,6 +357,81 @@ function renderTabs() {
   );
 }
 
+/// The icon of a key: its stored picture, a built-in symbol or its initials.
+function iconMarkup(tab, slot, button) {
+  const stored = state.icons[`${tab}/${slot}`];
+  if (stored) return `<img src="${stored}" alt="" />`;
+  if (BUILTIN_ICONS[button.action.type]) return `<svg viewBox="0 0 24 24">${BUILTIN_ICONS[button.action.type]}</svg>`;
+  return `<span class="monogram">${escapeHtml(monogram(button.title))}</span>`;
+}
+
+const TOOL_ICONS = {
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4"/>',
+  video: '<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3"/>',
+  snip: '<path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4"/><circle cx="12" cy="12" r="2.5"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/>',
+  favorite: '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
+  locked: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  unlocked: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>',
+  clear: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',
+};
+
+/// Star, padlock, pencil and trash in the top right corner of a used key. An
+/// active star or closed padlock stays visible; the rest appear on hover.
+function keyTools(ref, button) {
+  const tools = document.createElement("div");
+  tools.className = "key-tools";
+  const tool = (name, icon, label, active, action) => {
+    const control = document.createElement("span");
+    control.className = `key-tool key-tool-${name}${active ? " is-on" : ""}`;
+    control.setAttribute("role", "button");
+    control.title = label;
+    control.innerHTML = `<svg viewBox="0 0 24 24">${TOOL_ICONS[icon]}</svg>`;
+    // The tool must not press or drag the key underneath.
+    control.addEventListener("pointerdown", (event) => event.stopPropagation());
+    control.addEventListener("click", (event) => {
+      event.stopPropagation();
+      action();
+    });
+    return control;
+  };
+  // Flags that are off are left out of the stored key, so they arrive undefined.
+  const favorite = Boolean(button.favorite);
+  const locked = Boolean(button.locked);
+  const flags = (nextFavorite, nextLocked, message) =>
+    run("set_flags", { tab: ref.tab, slot: ref.slot, favorite: nextFavorite, locked: nextLocked }, message);
+  tools.append(
+    tool("favorite", "favorite", favorite ? "Remove from Favorites" : "Add to Favorites", favorite, () =>
+      flags(!favorite, locked, favorite ? "Removed from Favorites" : "Added to Favorites"),
+    ),
+    tool("lock", locked ? "locked" : "unlocked", locked ? "Unlock: allow clearing" : "Lock: prevent clearing", locked, () =>
+      flags(favorite, !locked, locked ? "Unlocked" : "Locked"),
+    ),
+    ...(reference(button.action)
+      ? [
+          tool("copy", "copy", `Copy ${reference(button.action)}`, false, () =>
+            run("copy_text", { text: reference(button.action) }, "Path copied"),
+          ),
+        ]
+      : []),
+    tool("edit", "edit", "Edit this key", false, () => {
+      editing.tab = ref.tab;
+      editing.slot = ref.slot;
+      editing.view = currentTab === "favorites" ? "favorites" : ref.tab;
+      currentTab = "config";
+      render();
+    }),
+  );
+  if (!isProtected(ref.tab, ref.slot)) {
+    tools.append(
+      tool("clear", "clear", "Clear this key", false, () => run("clear_button", { tab: ref.tab, slot: ref.slot }, `Cleared "${button.title}"`)),
+    );
+  }
+  return tools;
+}
+
 function monogram(title) {
   const letters = title
     .trim()
@@ -166,12 +443,25 @@ function monogram(title) {
   return letters || "?";
 }
 
-function keyElement(slot) {
+/// The key shown at a position of the current tab. On Favorites it is a key of
+/// another panel; everywhere else it is the tab's own key.
+function keyRef(position) {
+  if (currentTab === "favorites") return state.favorites[position] ?? null;
+  return { tab: currentTab, slot: position };
+}
+
+function isProtected(tab, slot) {
+  return state.protected.includes(`${tab}/${slot}`);
+}
+
+function keyElement(position) {
   const socket = document.createElement("div");
   socket.className = "socket";
-  socket.dataset.slot = String(slot);
+  socket.dataset.slot = String(position);
+  const ref = keyRef(position);
+  const slot = ref?.slot ?? position;
 
-  const button = buttonAt(currentTab, slot);
+  const button = ref ? buttonAt(ref.tab, ref.slot) : null;
   const key = document.createElement("button");
   key.type = "button";
   key.className = "key";
@@ -184,9 +474,9 @@ function keyElement(slot) {
     icon.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>';
     const title = document.createElement("span");
     title.className = "key-title";
-    title.textContent = "Empty";
+    title.textContent = currentTab === "favorites" ? "" : "Empty";
     key.append(icon, title);
-    key.title = "Drop a shortcut here";
+    key.title = currentTab === "favorites" ? "Mark a key with its star to show it here" : "Drop a shortcut here";
   } else {
     const [top, bottom] = KEY_COLOURS[slot % KEY_COLOURS.length];
     key.style.setProperty("--key-top", top);
@@ -194,23 +484,204 @@ function keyElement(slot) {
 
     const icon = document.createElement("span");
     icon.className = "key-icon";
-    if (button.icon) {
-      icon.innerHTML = `<img src="${iconUrl(button.icon)}" alt="" />`;
-    } else if (BUILTIN_ICONS[button.action.type]) {
-      icon.innerHTML = `<svg viewBox="0 0 24 24">${BUILTIN_ICONS[button.action.type]}</svg>`;
-    } else {
-      icon.innerHTML = `<span class="monogram">${escapeHtml(monogram(button.title))}</span>`;
-    }
+    icon.innerHTML = iconMarkup(ref.tab, slot, button);
     const title = document.createElement("span");
     title.className = "key-title";
     title.textContent = button.title;
-    key.append(icon, title);
+    const picture = state.backgrounds?.[`${ref.tab}/${slot}`];
+    if (picture) {
+      // A video thumbnail or image covers the key; the title stays readable on a shade.
+      key.classList.add("has-picture");
+      key.style.backgroundImage = `url("${picture}")`;
+      // Social links keep the site's icon in the middle of their preview.
+      if (button.icon) {
+        const badge = document.createElement("span");
+        badge.className = "key-badge";
+        badge.innerHTML = iconMarkup(ref.tab, slot, button);
+        key.append(badge);
+      }
+      key.append(title);
+    } else {
+      key.append(icon, title);
+    }
     key.title = describe(button.action);
   }
 
-  key.addEventListener("click", () => onKeyPressed(slot, key));
+  key.addEventListener("click", () => {
+    // A click that ends a drag must not also run the key.
+    if (key.dataset.dragged) {
+      delete key.dataset.dragged;
+      return;
+    }
+    if (button) onKeyPressed(ref, key);
+  });
+  if (button && currentTab !== "favorites") makeReorderable(key, slot);
   socket.append(key);
+  if (button) socket.append(keyTools(ref, button));
+  else if (ref && currentTab !== "favorites" && currentTab !== "config") socket.append(recordTool(ref, key));
   return socket;
+}
+
+// The key being recorded into, and what is recorded: "audio" or "video".
+let recording = null;
+
+const CAPTURES = {
+  audio: { icon: "mic", label: "Record sound: your voice and what is playing", start: "start_recording", busy: "Recording sound… press stop to finish", name: "Recording" },
+  video: { icon: "video", label: "Record a video of the screen, with the sound and your voice", start: "start_screen_recording", busy: "Recording the screen… press stop to finish", name: "Screen video" },
+};
+
+// An empty key offers captures: sound from the microphone (MP3), a video of
+// the screen (MP4) and a picture of a part of the screen (PNG). Each asks for
+// a name when it ends; the key then opens the file.
+function recordTool(ref, key) {
+  const active = recording?.tab === ref.tab && recording?.slot === ref.slot;
+  if (active) key.classList.add("is-recording");
+  const tools = document.createElement("div");
+  tools.className = "key-tools";
+  const tool = (icon, label, on, action) => {
+    const control = document.createElement("span");
+    control.className = `key-tool key-tool-record${on ? " is-on" : ""}`;
+    control.setAttribute("role", "button");
+    control.title = label;
+    control.innerHTML = `<svg viewBox="0 0 24 24">${TOOL_ICONS[icon]}</svg>`;
+    control.addEventListener("pointerdown", (event) => event.stopPropagation());
+    control.addEventListener("click", (event) => {
+      event.stopPropagation();
+      action();
+    });
+    return control;
+  };
+  if (active) {
+    tools.append(
+      tool("stop", "Stop recording", true, async () => {
+        const kind = recording.kind;
+        recording = null;
+        render();
+        show("Finishing…");
+        try {
+          await invoke("stop_recording");
+          await nameCapture(ref, CAPTURES[kind].name);
+        } catch (error) {
+          show(String(error), true);
+        }
+      }),
+    );
+    return tools;
+  }
+  const start = async (kind) => {
+    if (recording) return show("Stop the current recording first", true);
+    try {
+      let args = {};
+      if (kind === "video") {
+        const choice = await chooseScreen();
+        if (choice === undefined) return;
+        args = { screen: choice };
+      }
+      await invoke(CAPTURES[kind].start, args);
+      recording = { tab: ref.tab, slot: ref.slot, kind };
+      show(CAPTURES[kind].busy);
+      render();
+    } catch (error) {
+      show(String(error), true);
+    }
+  };
+  tools.append(
+    tool("mic", CAPTURES.audio.label, false, () => start("audio")),
+    tool("video", CAPTURES.video.label, false, () => start("video")),
+    tool("snip", "Take a picture of a part of the screen", false, async () => {
+      if (recording) return show("Stop the current recording first", true);
+      try {
+        if (await invoke("capture_region")) await nameCapture(ref, "Screenshot");
+        else show("Screenshot cancelled");
+      } catch (error) {
+        show(String(error), true);
+      }
+    }),
+  );
+  return tools;
+}
+
+// With more than one screen, asks which to record: every screen (the default)
+// or one of them. Resolves to null for every screen, an index for one, or
+// undefined when cancelled.
+async function chooseScreen() {
+  const screens = await invoke("list_screens").catch(() => []);
+  if (screens.length < 2) return null;
+  return new Promise((resolve) => {
+    const overlay = document.createElement("div");
+    overlay.className = "name-dialog";
+    const box = document.createElement("div");
+    box.className = "name-box";
+    const heading = document.createElement("label");
+    heading.textContent = "Record which screen?";
+    box.append(heading);
+    const finish = (value) => {
+      overlay.remove();
+      resolve(value);
+    };
+    const choice = (text, value) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = value === null ? "btn btn-primary" : "btn";
+      button.textContent = text;
+      button.addEventListener("click", () => finish(value));
+      return button;
+    };
+    box.append(choice("All screens", null));
+    screens.forEach((screen, index) => {
+      const name = screen.name || `${screen.area.width}×${screen.area.height}`;
+      box.append(choice(`Screen ${index + 1}: ${name}${screen.primary ? " (main)" : ""}`, index));
+    });
+    const cancel = choice("Cancel", undefined);
+    cancel.className = "btn";
+    box.append(cancel);
+    overlay.append(box);
+    document.body.append(overlay);
+    box.querySelector(".btn-primary").focus();
+  });
+}
+
+// Asks for the capture's name (the extension is added on its own), then saves
+// it into the key. Cancelling throws the capture away.
+function nameCapture(ref, suggestion) {
+  return new Promise((resolve) => {
+    const overlay = document.createElement("div");
+    overlay.className = "name-dialog";
+    overlay.innerHTML = `<form class="name-box">
+        <label for="capture-name">Name</label>
+        <input id="capture-name" type="text" maxlength="80" autocomplete="off" />
+        <div class="name-actions">
+          <button type="button" class="btn" data-discard>Discard</button>
+          <button type="submit" class="btn btn-primary">Save</button>
+        </div>
+      </form>`;
+    const input = overlay.querySelector("input");
+    input.value = suggestion;
+    const close = () => {
+      overlay.remove();
+      resolve();
+    };
+    overlay.querySelector("form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      close();
+      await run("save_capture", { tab: ref.tab, slot: ref.slot, name: input.value }, "Saved");
+    });
+    overlay.querySelector("[data-discard]").addEventListener("click", async () => {
+      close();
+      await invoke("discard_capture").catch(() => {});
+      show("Capture discarded");
+    });
+    document.body.append(overlay);
+    input.focus();
+    input.select();
+  });
+}
+
+// The file path or address a key opens, for copying.
+function reference(action) {
+  if (action.type === "launch") return action.target;
+  if (action.type === "url") return action.url;
+  return null;
 }
 
 function describe(action) {
@@ -230,20 +701,22 @@ function escapeHtml(text) {
   return text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 }
 
-// Icons are stored as files; Tauri serves them through its asset protocol.
-function iconUrl(path) {
-  return convertFileSrc(path);
-}
-
 function renderBody() {
   if (currentTab === "config") {
     body.replaceChildren(renderEditor());
     return;
   }
   const keys = document.createElement("div");
-  keys.className = "keys";
-  keys.append(...Array.from({ length: SLOTS_PER_TAB }, (_, slot) => keyElement(slot)));
-  body.replaceChildren(keys, renderTray());
+  keys.append(...Array.from({ length: slotsOf(currentTab) }, (_, slot) => keyElement(slot)));
+  if (currentTab === "home") {
+    keys.className = "keys";
+    body.replaceChildren(keys, renderTray());
+  } else {
+    // The other tabs fill the whole body with a 4 x 4 grid, so every point
+    // of it belongs to a key and accepts a drop.
+    keys.className = "keys grid";
+    body.replaceChildren(keys);
+  }
 }
 
 function renderTray() {
@@ -255,6 +728,8 @@ function renderTray() {
     hint.textContent =
       currentTab === "macros"
         ? "Macros are coming in a later build."
+        : currentTab === "favorites"
+        ? "Star a key on any panel to keep it here."
         : "Drag a shortcut from the desktop onto an empty key to program it.";
     tray.append(hint);
     return tray;
@@ -262,8 +737,40 @@ function renderTray() {
 
   tray.append(
     knobUnit("Volume", state.audio.steps, true),
-    knobUnit("Mix", 5, false),
-    knobUnit("SFX", 5, false),
+    miniKnob({
+      label: "Balance",
+      value: state.enhancer?.settings.enabled ? state.enhancer.settings.balance : state.audio.balance ?? 0,
+      // The scale reads 0 (left only) to 10 (right only); 5 is both sides.
+      min: -5,
+      max: 5,
+      reset: 0,
+      marks: true,
+      markLabel: (value) => value + 5,
+      disabled: state.audio.balance == null && !state.enhancer?.settings.enabled,
+      disabledHint: "This output has no separate left and right volume. Turn the Enhancer on to balance it.",
+      text: (v) => (v === 0 ? "Both" : v === -5 ? "Left only" : v === 5 ? "Right only" : v < 0 ? `Left ${-v}` : `Right ${v}`),
+      hint: "0 sends the sound to the left earphone, 10 to the right, 5 to both. Double-click for both.",
+      apply: (balance) =>
+        state.enhancer?.settings.enabled
+          ? invoke("set_enhancer", { settings: { ...state.enhancer.settings, balance } }).then((result) => {
+              state.enhancer = result.enhancer;
+              return result.audio;
+            })
+          : invoke("set_balance", { balance }),
+    }),
+    miniKnob({
+      label: "Mic",
+      value: state.audio.mic_steps ?? 0,
+      min: 0,
+      max: VOLUME_STEPS,
+      disabled: state.audio.mic_steps == null,
+      reset: MIC_DEFAULT,
+      marks: true,
+      disabledHint: "No microphone",
+      text: (v) => `${v}/10`,
+      hint: `Drag up or down to set the microphone volume. Double-click for ${MIC_DEFAULT}, a level with headroom against distortion.`,
+      apply: (steps) => invoke("set_mic_volume", { steps }),
+    }),
   );
   return tray;
 }
@@ -286,75 +793,347 @@ function knobUnit(label, steps, interactive) {
   const caption = document.createElement("span");
   caption.className = "knob-label";
   caption.textContent = label;
-  unit.append(ring, caption);
+  if (!interactive) {
+    unit.append(ring, caption);
+    return unit;
+  }
+
+  // The volume knob carries a 0-10 scale around it; clicking a number jumps to it.
+  const dial = document.createElement("div");
+  dial.className = `knob-dial${state.audio.muted ? " is-muted" : ""}`;
+  for (let value = 0; value <= VOLUME_STEPS; value += 1) {
+    const mark = document.createElement("span");
+    mark.className = `knob-mark${value <= steps && value > 0 ? " on" : ""}`;
+    mark.textContent = value;
+    const angle = ((-135 + (value / VOLUME_STEPS) * 270) * Math.PI) / 180;
+    mark.style.transform = `translate(${Math.sin(angle) * 40}px, ${-Math.cos(angle) * 40}px)`;
+    mark.addEventListener("click", () => setVolume(value));
+    dial.append(mark);
+  }
+  dial.append(ring);
+
+  const readout = document.createElement("div");
+  readout.className = `knob-readout${state.audio.muted ? " is-muted" : ""}`;
+  const value = document.createElement("span");
+  value.className = "knob-value";
+  value.textContent = steps;
+  // The muted badge always takes its space, so nothing around it moves.
+  const badge = document.createElement("span");
+  badge.className = "knob-badge";
+  badge.textContent = "Muted";
+  readout.append(value, caption, badge);
+  unit.classList.add("volume");
+  unit.append(dial, readout);
+  return unit;
+}
+
+// A small knob for one audio setting: dragging vertically turns it, the value
+// is applied at once and shown under the label.
+// Microphone level a double click restores: loud enough for speech while leaving
+// headroom, since clipping ruins a recording and a low level only needs a nudge.
+const MIC_DEFAULT = 9;
+
+function miniKnob({ label, value, min, max, step = 1, reset, marks, markLabel = (value) => value, disabled, disabledHint, text, hint, apply }) {
+  const unit = document.createElement("div");
+  unit.className = `knob-unit${disabled ? " is-disabled" : ""}`;
+  const ring = document.createElement("div");
+  ring.className = "knob-ring mini";
+  const knob = document.createElement("div");
+  knob.className = "knob";
+  const angle = (v) => `${-135 + ((v - min) / (max - min)) * 270}deg`;
+  knob.style.setProperty("--angle", angle(value));
+  knob.title = disabled ? disabledHint : hint;
+  ring.append(knob);
+  const caption = document.createElement("span");
+  caption.className = "knob-label";
+  caption.textContent = label;
+  const readout = document.createElement("span");
+  readout.className = "knob-mini-value";
+  readout.textContent = disabled ? "—" : text(value);
+  // Optional scale of numbers around the knob, like the volume knob; a click jumps there.
+  const scale = [];
+  if (marks) {
+    const dial = document.createElement("div");
+    dial.className = "knob-dial knob-dial-mini";
+    for (let mark = min; mark <= max; mark += 1) {
+      const number = document.createElement("span");
+      number.className = `knob-mark${mark <= value && mark > min ? " on" : ""}`;
+      number.textContent = markLabel(mark);
+      const turn = ((-135 + ((mark - min) / (max - min)) * 270) * Math.PI) / 180;
+      number.style.transform = `translate(${Math.sin(turn) * 34}px, ${-Math.cos(turn) * 34}px)`;
+      scale.push(number);
+      dial.append(number);
+    }
+    dial.append(ring);
+    // Same layout as the volume knob: the scale on the left, name and value on the right.
+    const side = document.createElement("div");
+    side.className = "knob-side";
+    side.append(readout, caption);
+    unit.classList.add("with-scale");
+    unit.append(dial, side);
+  } else {
+    unit.append(ring, caption, readout);
+  }
+  if (disabled) return unit;
+  for (const [index, number] of scale.entries()) number.addEventListener("click", () => set(min + index));
+
+  let current = value;
+  let sending = Promise.resolve();
+  const set = (next) => {
+    next = Math.max(min, Math.min(max, next));
+    if (next === current) return;
+    current = next;
+    knob.style.setProperty("--angle", angle(next));
+    readout.textContent = text(next);
+    scale.forEach((number, index) => number.classList.toggle("on", min + index <= next && min + index > min));
+    // Requests go out one after another, so the last position wins.
+    sending = sending
+      .then(() => apply(next))
+      .then((audio) => {
+        if (audio) state.audio = audio;
+      })
+      .catch((error) => show(String(error), true));
+  };
+  turnable(knob, () => current, (next) => set(next), (max - min) / step, step);
+  if (reset !== undefined) knob.addEventListener("dblclick", () => set(reset));
   return unit;
 }
 
 // A mouse cannot turn a knob, so dragging vertically over it stands in for turning.
-function makeRotary(knob) {
-  let startY = null;
-  let startSteps = 0;
+// Turning a knob with the mouse: dragging clockwise around it raises the value,
+// anticlockwise lowers it, and the wheel does the same (up raises). `positions`
+// is how many steps the 270-degree sweep holds, so the pointer follows the mark.
+// True while a knob is being turned, so re-rendering does not replace it mid-turn.
+let turningKnob = false;
+
+function turnable(knob, read, write, positions, step = 1, onRelease = () => {}) {
+  const degreesPerStep = 270 / positions;
+  let last = null;
+  let turned = 0;
+  const angleOf = (event) => {
+    const box = knob.getBoundingClientRect();
+    return (Math.atan2(event.clientY - (box.top + box.height / 2), event.clientX - (box.left + box.width / 2)) * 180) / Math.PI;
+  };
   knob.addEventListener("pointerdown", (event) => {
-    startY = event.clientY;
-    startSteps = state.audio.steps;
+    last = angleOf(event);
+    turned = 0;
+    turningKnob = true;
     knob.setPointerCapture(event.pointerId);
   });
   knob.addEventListener("pointermove", (event) => {
-    if (startY === null) return;
-    // Every 26 pixels of upward movement raises the volume by one step.
-    const delta = Math.round((startY - event.clientY) / 26);
-    setVolume(startSteps + delta);
+    if (last === null) return;
+    const angle = angleOf(event);
+    // Screen angles grow clockwise; unwrap the jump across ±180 degrees.
+    let delta = angle - last;
+    if (delta > 180) delta -= 360;
+    if (delta < -180) delta += 360;
+    last = angle;
+    turned += delta;
+    const steps = Math.trunc(turned / degreesPerStep);
+    if (steps !== 0) {
+      turned -= steps * degreesPerStep;
+      write(read() + steps * step);
+    }
   });
-  knob.addEventListener("pointerup", () => (startY = null));
-  knob.addEventListener("pointercancel", () => (startY = null));
+  const stop = () => {
+    if (last === null) return;
+    last = null;
+    turningKnob = false;
+    onRelease();
+  };
+  knob.addEventListener("pointerup", stop);
+  knob.addEventListener("pointercancel", stop);
+  knob.addEventListener(
+    "wheel",
+    (event) => {
+      event.preventDefault();
+      write(read() + (event.deltaY < 0 ? step : -step));
+    },
+    { passive: false },
+  );
+}
+
+function makeRotary(knob) {
+  // The knob follows the pointer at once; the system catches up behind it.
+  let target = null;
+  const show = (steps) => {
+    knob.style.setProperty("--angle", `${-135 + (steps / VOLUME_STEPS) * 270}deg`);
+    const unit = knob.closest(".knob-unit");
+    unit?.querySelectorAll(".knob-mark").forEach((mark, value) => mark.classList.toggle("on", value > 0 && value <= steps));
+    const number = unit?.querySelector(".knob-value");
+    if (number) number.textContent = steps;
+  };
+  turnable(
+    knob,
+    () => target ?? state.audio.steps,
+    (steps) => {
+      target = Math.max(0, Math.min(VOLUME_STEPS, steps));
+      show(target);
+      setVolume(target);
+    },
+    VOLUME_STEPS,
+    1,
+    () => {
+      target = null;
+      renderBody();
+    },
+  );
+  // A double click on the knob toggles mute, like pressing a real volume knob.
+  knob.addEventListener("dblclick", async () => {
+    const muted = !state.audio.muted;
+    try {
+      await invoke("set_muted", { muted });
+      state.audio.muted = muted;
+      renderScreen();
+      renderBody();
+    } catch (error) {
+      show(String(error), true);
+    }
+  });
+}
+
+// Dragging a key with the mouse onto another position moves it there; the keys
+// in between shift over, so the grid is reordered rather than swapped.
+function makeReorderable(key, slot) {
+  let start = null;
+  let target = null;
+  const clearTarget = () => {
+    target?.classList.remove("is-reorder-target");
+    target = null;
+  };
+  key.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    start = { x: event.clientX, y: event.clientY, dragging: false };
+    key.setPointerCapture(event.pointerId);
+  });
+  key.addEventListener("pointermove", (event) => {
+    if (!start) return;
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    if (!start.dragging && Math.hypot(dx, dy) < 6) return;
+    start.dragging = true;
+    key.classList.add("is-dragging");
+    key.style.transform = `translate(${dx}px, ${dy}px)`;
+    const under = keyAtPoint(event.clientX, event.clientY);
+    const next = under && under !== key ? under : null;
+    if (next !== target) {
+      clearTarget();
+      target = next;
+      target?.classList.add("is-reorder-target");
+    }
+  });
+  const finish = async () => {
+    if (!start) return;
+    const wasDragging = start.dragging;
+    const to = target ? Number(target.dataset.slot) : null;
+    start = null;
+    clearTarget();
+    key.classList.remove("is-dragging");
+    key.style.transform = "";
+    if (!wasDragging) return;
+    key.dataset.dragged = "1";
+    if (to === null || to === slot) return;
+    try {
+      Object.assign(state, await invoke("move_button", { tab: currentTab, from: slot, to }));
+      renderBody();
+    } catch (error) {
+      show(String(error), true);
+    }
+  };
+  key.addEventListener("pointerup", finish);
+  key.addEventListener("pointercancel", finish);
 }
 
 // ---------- Actions ----------
 
 async function setVolume(steps) {
   const clamped = Math.max(0, Math.min(VOLUME_STEPS, steps));
-  if (clamped === state.audio.steps) return;
+  if (clamped === state.audio.steps && !state.audio.muted) return;
   try {
+    // The core also unmutes: turning the volume always brings the sound back.
     await invoke("set_volume", { steps: clamped });
     state.audio.steps = clamped;
+    state.audio.muted = false;
     renderScreen();
-    renderBody();
+    if (!turningKnob) renderBody();
   } catch (error) {
     show(String(error), true);
   }
 }
 
-async function onKeyPressed(slot, key) {
+async function onKeyPressed(ref, key) {
   if (currentTab === "config") return;
   key.classList.add("is-pressed");
   setTimeout(() => key.classList.remove("is-pressed"), 160);
-  await run("press_button", { tab: currentTab, slot });
+  await run("press_button", { tab: ref.tab, slot: ref.slot });
 }
 
 function keyAtPoint(x, y) {
   return document.elementsFromPoint(x, y).find((element) => element.classList?.contains("key"));
 }
 
-function clearDropTargets() {
-  document.querySelectorAll(".key.is-drop-target").forEach((key) => key.classList.remove("is-drop-target"));
+// Where a drop lands: the key under the pointer, or else the first empty key of
+// the tab, so a drop anywhere on the panel programs a key.
+function dropTarget(x, y) {
+  const key = keyAtPoint(x, y);
+  if (key) return key;
+  return body.querySelector(".key.is-empty");
 }
 
+// Where a drop programs a key: on a panel, its key (or first empty one); in
+// Config, the miniature under the pointer of the panel being edited.
+function dropPlace(x, y) {
+  if (currentTab === "favorites") return null;
+  if (currentTab === "config") {
+    const element = document.elementsFromPoint(x, y).find((item) => item.classList?.contains("slot"));
+    return element ? { element, tab: element.dataset.tab, slot: Number(element.dataset.slot) } : null;
+  }
+  const element = dropTarget(x, y);
+  return element ? { element, tab: currentTab, slot: Number(element.dataset.slot) } : null;
+}
+
+function clearDropTargets() {
+  document.querySelectorAll(".is-drop-target").forEach((key) => key.classList.remove("is-drop-target"));
+}
+
+// Drops arrive as positions in physical pixels. Files and shortcuts carry paths;
+// links and images dragged from a browser carry a web address.
 function listenToDrops() {
   const scale = () => window.devicePixelRatio || 1;
-  listen("tauri://drag-over", (event) => {
+  const hover = (x, y) => {
     clearDropTargets();
-    if (currentTab === "config") return;
-    const { x, y } = event.payload.position;
-    keyAtPoint(x / scale(), y / scale())?.classList.add("is-drop-target");
+    dropPlace(x / scale(), y / scale())?.element.classList.add("is-drop-target");
+  };
+  const drop = async (x, y, paths, url) => {
+    clearDropTargets();
+    const place = dropPlace(x / scale(), y / scale());
+    if (!place) {
+      if (currentTab === "config") show("Drop on one of the key miniatures.", true);
+      else if (currentTab !== "favorites") show("Every key on this tab is in use. Clear one in Config first.", true);
+      return;
+    }
+    const { tab, slot } = place;
+    if (currentTab === "config") Object.assign(editing, { tab, slot });
+    if (url) {
+      await run("assign_url", { tab, slot, url }, `Linked key ${slot + 1} to ${url}`);
+    } else {
+      await run("assign_drop", { tab, slot, paths });
+    }
+  };
+
+  // Windows: the panel's own drop target (files and browser links).
+  listen("pad://drop", (event) => {
+    const step = event.payload;
+    if (step.kind === "over") hover(step.x, step.y);
+    if (step.kind === "leave") clearDropTargets();
+    if (step.kind === "drop") drop(step.x, step.y, step.paths, step.url);
   });
+  // macOS: Tauri's drop handler (files).
+  listen("tauri://drag-over", (event) => hover(event.payload.position.x, event.payload.position.y));
   listen("tauri://drag-leave", clearDropTargets);
-  listen("tauri://drag-drop", async (event) => {
-    clearDropTargets();
-    if (currentTab === "config") return;
+  listen("tauri://drag-drop", (event) => {
     const { x, y } = event.payload.position;
-    const key = keyAtPoint(x / scale(), y / scale());
-    if (!key) return;
-    await run("assign_drop", { tab: currentTab, slot: Number(key.dataset.slot), paths: event.payload.paths });
+    drop(x, y, event.payload.paths, null);
   });
 }
 
@@ -368,14 +1147,22 @@ const ACTION_TYPES = [
   ["mute", "Mute or unmute"],
 ];
 
-function field(labelText, control) {
+// A labelled form control; `extras` sit on the label row, to its right.
+function field(labelText, control, ...extras) {
   const wrapper = document.createElement("div");
   wrapper.className = "field";
   const label = document.createElement("label");
   label.textContent = labelText;
   control.id = `field-${labelText.toLowerCase().replace(/\s+/g, "-")}`;
   label.htmlFor = control.id;
-  wrapper.append(label, control);
+  if (extras.length) {
+    const head = document.createElement("div");
+    head.className = "field-head";
+    head.append(label, ...extras);
+    wrapper.append(head, control);
+  } else {
+    wrapper.append(label, control);
+  }
   return wrapper;
 }
 
@@ -392,10 +1179,44 @@ function select(options, value) {
   return control;
 }
 
+// A row of buttons that behaves like a <select>: it has a `value` and fires
+// "change" when another button is chosen.
+function segmented(options, initial) {
+  const group = document.createElement("div");
+  group.className = "segmented";
+  group.setAttribute("role", "radiogroup");
+  let value = initial;
+  const paint = () => {
+    for (const control of group.children) control.classList.toggle("is-active", control.dataset.value === value);
+  };
+  for (const [id, label] of options) {
+    const control = document.createElement("button");
+    control.type = "button";
+    control.dataset.value = id;
+    control.textContent = label;
+    control.addEventListener("click", () => {
+      if (id === value) return;
+      value = id;
+      paint();
+      group.dispatchEvent(new Event("change"));
+    });
+    group.append(control);
+  }
+  Object.defineProperty(group, "value", {
+    get: () => value,
+    set: (next) => {
+      value = next;
+      paint();
+    },
+  });
+  paint();
+  return group;
+}
+
 function renderEditor() {
   const editor = document.createElement("div");
   editor.className = "editor";
-  editor.append(renderKeyEditor(), renderOutputEditor());
+  editor.append(renderKeyEditor());
   return editor;
 }
 
@@ -407,36 +1228,88 @@ function renderKeyEditor() {
   title.textContent = "Key setup";
   panel.append(title);
 
-  const tabSelect = select(
+  if (editing.view !== "favorites") editing.view = editing.tab;
+  const tabSelect = segmented(
     state.tabs.filter((tab) => tab.id !== "config").map((tab) => [tab.id, tab.label]),
-    editing.tab,
+    editing.view,
   );
   const targetInput = Object.assign(document.createElement("input"), { className: "control", type: "text", spellcheck: false });
   const typeSelect = select(ACTION_TYPES, "launch");
   const titleInput = Object.assign(document.createElement("input"), { className: "control", type: "text", spellcheck: false });
   const picker = document.createElement("div");
   picker.className = "slot-picker";
+  const hint = document.createElement("p");
+  hint.className = "field-hint";
 
+  // Shows the example and the address field that suit the chosen action,
+  // without touching what was already typed.
+  function applyType() {
+    const example = ACTION_EXAMPLES[typeSelect.value];
+    targetInput.disabled = !needsTarget(typeSelect.value);
+    targetInput.placeholder = example.target;
+    titleInput.placeholder = example.title;
+    hint.textContent = example.hint;
+  }
+
+  // Loads the key chosen in the picker into the form.
   function fillForm() {
     const button = buttonAt(editing.tab, editing.slot);
     titleInput.value = button?.title ?? "";
     typeSelect.value = button?.action.type ?? "launch";
-    targetInput.value =
-      button?.action.type === "launch" || button?.action.type === "url"
-        ? button.action.type === "url"
-          ? button.action.url
-          : button.action.target
-        : "";
-    targetInput.disabled = !needsTarget(typeSelect.value);
-    targetInput.placeholder = typeSelect.value === "url" ? "https://example.com" : "C:\\Path\\To\\App.exe";
+    targetInput.value = button?.action.type === "url" ? button.action.url : button?.action.type === "launch" ? button.action.target : "";
+    applyType();
+    selectToggle.classList.toggle("is-on", selecting);
+    selectToggle.textContent = selecting ? "Done" : "Select";
+    deleteSelected.hidden = !selecting;
+    deleteSelected.disabled = selected.size === 0;
+    deleteSelected.textContent = `Clear (${selected.size})`;
+    selectAll.hidden = !selecting;
+    const refs =
+      editing.view === "favorites"
+        ? state.favorites
+        : Array.from({ length: slotsOf(editing.tab) }, (_, slot) => ({ tab: editing.tab, slot }));
+    if (refs.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "field-hint";
+      empty.textContent = "No favourites yet: click the star on a key to add it.";
+      picker.replaceChildren(empty);
+      return;
+    }
     picker.replaceChildren(
-      ...Array.from({ length: SLOTS_PER_TAB }, (_, slot) => {
+      ...refs.map(({ tab, slot }, position) => {
         const choice = document.createElement("button");
         choice.type = "button";
-        choice.className = `slot${buttonAt(editing.tab, slot) ? " is-set" : ""}${slot === editing.slot ? " is-active" : ""}`;
-        choice.textContent = String(slot + 1);
+        const used = buttonAt(tab, slot);
+        const id = `${tab}/${slot}`;
+        choice.dataset.slot = String(slot);
+        choice.dataset.tab = tab;
+        choice.className = `slot${used ? " is-set" : ""}${tab === editing.tab && slot === editing.slot ? " is-active" : ""}`;
+        // A small copy of the key: its picture, icon or initials, and its number.
+        const picture = state.backgrounds?.[id];
+        if (picture) choice.style.backgroundImage = `url("${picture}")`;
+        const number = editing.view === "favorites" ? position + 1 : slot + 1;
+        choice.innerHTML = `${used && !picture ? `<span class="slot-icon">${iconMarkup(tab, slot, used)}</span>` : ""}<span class="slot-number">${number}</span>`;
+        choice.title = used ? `${used.title}${editing.view === "favorites" ? ` (${labelOf(tab)})` : ""}` : "Empty";
+        if (selecting) {
+          // Check boxes: only used keys that may be cleared can be ticked.
+          const allowed = used && !isProtected(tab, slot);
+          const box = document.createElement("span");
+          box.className = `slot-check${selected.has(id) ? " is-checked" : ""}${allowed ? "" : " is-locked"}`;
+          box.innerHTML = allowed ? '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' : used ? `<svg viewBox="0 0 24 24">${TOOL_ICONS.locked}</svg>` : "";
+          choice.append(box);
+          choice.addEventListener("click", () => {
+            if (!allowed) return;
+            if (selected.has(id)) selected.delete(id);
+            else selected.add(id);
+            fillForm();
+          });
+          return choice;
+        }
         choice.addEventListener("click", () => {
+          editing.tab = tab;
           editing.slot = slot;
+          tabSelect.value = editing.view;
+          transfer.hidden = true;
           fillForm();
         });
         return choice;
@@ -444,11 +1317,118 @@ function renderKeyEditor() {
     );
   }
 
-  tabSelect.addEventListener("change", () => {
-    editing.tab = tabSelect.value;
+  // Multi-selection: a check box on every miniature to clear many keys at once.
+  let selecting = false;
+  const selected = new Set();
+  const keyBar = document.createElement("div");
+  keyBar.className = "key-bar";
+  const barButton = (label, action) => {
+    const control = document.createElement("button");
+    control.type = "button";
+    control.className = "btn btn-small";
+    control.textContent = label;
+    control.addEventListener("click", action);
+    return control;
+  };
+  const selectToggle = barButton("Select", () => {
+    selecting = !selecting;
+    selected.clear();
     fillForm();
   });
-  typeSelect.addEventListener("change", () => fillForm());
+  const selectAll = barButton("All", () => {
+    for (const slot of picker.querySelectorAll(".slot")) {
+      const { tab } = slot.dataset;
+      const index = Number(slot.dataset.slot);
+      if (buttonAt(tab, index) && !isProtected(tab, index)) selected.add(`${tab}/${index}`);
+    }
+    fillForm();
+  });
+  const deleteSelected = barButton("Clear selected", async () => {
+    const keys = [...selected].map((id) => {
+      const [tab, slot] = id.split("/");
+      return { tab, slot: Number(slot) };
+    });
+    try {
+      const result = await invoke("clear_buttons", { keys });
+      Object.assign(state, result.state);
+      selected.clear();
+      selecting = false;
+      render();
+      show(`Cleared ${result.cleared} key${result.cleared === 1 ? "" : "s"}`);
+    } catch (error) {
+      show(String(error), true);
+    }
+  });
+  deleteSelected.classList.add("btn-danger");
+  keyBar.append(selectToggle, selectAll, deleteSelected);
+
+  // Choosing another panel while a used key is selected offers to move or copy
+  // that key there; with an empty key it simply switches panels.
+  const transfer = document.createElement("div");
+  transfer.className = "transfer";
+  transfer.hidden = true;
+
+  function switchPanel(tab, slot) {
+    selected.clear();
+    editing.view = tab;
+    if (tab === "favorites") {
+      const first = state.favorites[0];
+      if (first) Object.assign(editing, { tab: first.tab, slot: first.slot });
+    } else {
+      editing.tab = tab;
+      editing.slot = Math.min(slot, slotsOf(tab) - 1);
+    }
+    tabSelect.value = tab;
+    transfer.hidden = true;
+    fillForm();
+  }
+
+  async function sendKey(to, keep) {
+    try {
+      const result = await invoke("transfer_button", { tab: editing.tab, slot: editing.slot, to, keep });
+      Object.assign(state, result.state);
+      const title = buttonAt(to, result.slot)?.title;
+      editing.tab = to;
+      editing.view = to;
+      editing.slot = result.slot;
+      render();
+      show(`${keep ? "Copied" : "Moved"} "${title}" to ${labelOf(to)}, key ${result.slot + 1}`);
+    } catch (error) {
+      show(String(error), true);
+      tabSelect.value = editing.view;
+      transfer.hidden = true;
+    }
+  }
+
+  tabSelect.addEventListener("change", () => {
+    const to = tabSelect.value;
+    const key = buttonAt(editing.tab, editing.slot);
+    if (!key || to === editing.tab || to === "favorites" || editing.view === "favorites") {
+      switchPanel(to, editing.slot);
+      return;
+    }
+    const text = document.createElement("span");
+    text.textContent = `"${key.title}" → ${labelOf(to)}`;
+    const button = (label, primary, action) => {
+      const control = document.createElement("button");
+      control.type = "button";
+      control.className = `btn${primary ? " btn-primary" : ""}`;
+      control.textContent = label;
+      control.addEventListener("click", action);
+      return control;
+    };
+    transfer.replaceChildren(
+      text,
+      button("Move", true, () => sendKey(to, false)),
+      button("Copy", false, () => sendKey(to, true)),
+      button("Just open", false, () => switchPanel(to, 0)),
+    );
+    transfer.hidden = false;
+  });
+  typeSelect.addEventListener("change", () => {
+    if (!needsTarget(typeSelect.value)) targetInput.value = "";
+    applyType();
+  });
   fillForm();
 
   const save = document.createElement("button");
@@ -460,13 +1440,15 @@ function renderKeyEditor() {
     const action = { type };
     if (type === "launch") action.target = targetInput.value.trim();
     if (type === "url") action.url = targetInput.value.trim();
-    const title = titleInput.value.trim() || (type === "launch" ? targetInput.value.split(/[\\/]/).pop() : type.replace("_", " "));
-    await run(
-      "set_button",
-      { button: { tab: editing.tab, slot: editing.slot, title, icon: buttonAt(editing.tab, editing.slot)?.icon ?? null, action } },
-      `Saved "${title}"`,
-    );
-    fillForm();
+    if (needsTarget(type) && !targetInput.value.trim()) {
+      show(type === "url" ? "Type a web address, for example clarin.com" : "Type the application to open", true);
+      return;
+    }
+    // The core fills in a missing title, https:// and the application icon.
+    const result = await run("set_button", {
+      button: { tab: editing.tab, slot: editing.slot, title: titleInput.value.trim(), icon: null, action },
+    });
+    if (result) show(`Saved "${buttonAt(editing.tab, editing.slot)?.title}" on key ${editing.slot + 1}`);
   });
 
   const clear = document.createElement("button");
@@ -483,56 +1465,45 @@ function renderKeyEditor() {
   actions.append(save, clear);
   const row = document.createElement("div");
   row.className = "row";
+  row.classList.add("panel-row");
   row.append(field("Panel", tabSelect), field("Action", typeSelect));
-  panel.append(row, field("Title", titleInput), field("Application or address", targetInput), field("Key", picker), actions);
+  const folder = document.createElement("button");
+  folder.type = "button";
+  folder.className = "btn";
+  folder.textContent = "Open settings folder";
+  folder.addEventListener("click", () => run("open_config_folder"));
+  actions.append(folder);
+
+  panel.append(row, transfer, field("Key", picker, keyBar), field("Title", titleInput), field("Application or address", targetInput), hint, actions);
   return panel;
+}
+
+// An example for every kind of key, shown as placeholders and a hint line.
+const ON_MAC = navigator.userAgent.includes("Mac");
+const ACTION_EXAMPLES = {
+  launch: {
+    title: ON_MAC ? "Calculator" : "Notepad",
+    target: ON_MAC ? "/System/Applications/Calculator.app" : "C:\\Windows\\System32\\notepad.exe",
+    hint: ON_MAC
+      ? "Example: /System/Applications/Calculator.app. Or drop an application on a key instead."
+      : "Example: C:\\Windows\\System32\\notepad.exe. Or drop a desktop shortcut on a key instead.",
+  },
+  url: {
+    title: "Clarín",
+    target: "clarin.com",
+    hint: "Example: clarin.com. https:// is added for you; the title defaults to the site name.",
+  },
+  volume_up: { title: "Volume +", target: "No address needed", hint: "Raises the system volume one step and unmutes." },
+  volume_down: { title: "Volume -", target: "No address needed", hint: "Lowers the system volume one step and unmutes." },
+  mute: { title: "Mute", target: "No address needed", hint: "Mutes or unmutes the system sound, keeping the volume level." },
+};
+
+function labelOf(tabId) {
+  return state.tabs.find((tab) => tab.id === tabId)?.label ?? tabId;
 }
 
 function needsTarget(type) {
   return type === "launch" || type === "url";
-}
-
-function renderOutputEditor() {
-  const panel = document.createElement("section");
-  panel.className = "panel";
-  const title = document.createElement("h2");
-  title.className = "panel-title";
-  title.textContent = "Sound output";
-  panel.append(title);
-
-  const devices = document.createElement("div");
-  devices.className = "devices";
-  if (state.audio.outputs.length === 0) {
-    const note = document.createElement("p");
-    note.className = "empty-note";
-    note.textContent = "No audio output was found on this computer.";
-    devices.append(note);
-  }
-  for (const device of state.audio.outputs) {
-    const choice = document.createElement("div");
-    choice.className = `device${device.is_default ? " is-default" : ""}`;
-    choice.textContent = device.name;
-    if (device.is_default) {
-      const tag = document.createElement("span");
-      tag.className = "device-tag";
-      tag.textContent = "Default";
-      choice.append(tag);
-    } else {
-      choice.addEventListener("click", async () => {
-        await run("set_output", { id: device.id }, `Sound now plays through "${device.name}"`);
-      });
-    }
-    devices.append(choice);
-  }
-
-  const folder = document.createElement("button");
-  folder.type = "button";
-  folder.className = "btn";
-  folder.style.marginTop = "10px";
-  folder.textContent = "Open settings folder";
-  folder.addEventListener("click", () => run("open_config_folder"));
-  panel.append(devices, folder);
-  return panel;
 }
 
 // ---------- Start ----------
@@ -544,12 +1515,48 @@ document.addEventListener("keydown", (event) => {
 listen("pad://audio-changed", (event) => {
   state.audio = event.payload;
   renderScreen();
-  if (currentTab === "home") renderBody();
+  if (currentTab === "home" && !turningKnob) renderBody();
 });
+
+document.getElementById("speaker").addEventListener("click", toggleMute);
+
+async function toggleMute() {
+  const muted = !state.audio.muted;
+  try {
+    await invoke("set_muted", { muted });
+    state.audio.muted = muted;
+    renderScreen();
+    if (currentTab === "home") renderBody();
+  } catch (error) {
+    show(String(error), true);
+  }
+}
+
+document.getElementById("window-minimize").addEventListener("click", () => invoke("hide_panel"));
+document.getElementById("window-theme").addEventListener("click", async () => {
+  const theme = state.theme === "light" ? "dark" : "light";
+  try {
+    Object.assign(state, await invoke("set_theme", { theme }));
+  } catch (error) {
+    show(String(error), true);
+    return;
+  }
+  applyTheme();
+});
+
+function applyTheme() {
+  document.documentElement.dataset.theme = state.theme === "light" ? "light" : "dark";
+  const toLight = state.theme !== "light";
+  const button = document.getElementById("window-theme");
+  button.title = toLight ? "Switch to the light theme" : "Switch to the dark theme";
+  button.setAttribute("aria-label", button.title);
+}
+document.getElementById("window-close").addEventListener("click", () => invoke("quit_app"));
 
 async function start() {
   const loaded = await invoke("get_state");
   Object.assign(state, loaded);
+  applyTheme();
   listenToDrops();
   render();
 }
