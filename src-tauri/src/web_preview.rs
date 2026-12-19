@@ -92,11 +92,7 @@ pub fn og_image(page: &str, html: &str) -> Option<String> {
 }
 
 fn preview_agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(8)))
-        .user_agent("facebookexternalhit/1.1")
-        .build()
-        .into()
+    agent_as("facebookexternalhit/1.1")
 }
 
 /// The picture for an image file dropped from the desktop.
@@ -114,9 +110,18 @@ pub fn for_file(path: &Path) -> Option<Preview> {
 }
 
 fn agent() -> ureq::Agent {
+    agent_as("Mozilla/5.0 (compatible; MacroPad)")
+}
+
+/// Certificates are checked against the operating system's trust store, so
+/// HTTPS works behind company proxies whose root certificate the OS trusts
+/// (the built-in list rejects them as an unknown issuer).
+fn agent_as(user_agent: &str) -> ureq::Agent {
+    use ureq::tls::{RootCerts, TlsConfig};
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(8)))
-        .user_agent("Mozilla/5.0 (compatible; MacroPad)")
+        .user_agent(user_agent)
+        .tls_config(TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).build())
         .build()
         .into()
 }
