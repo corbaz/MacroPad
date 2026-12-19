@@ -22,5 +22,17 @@ fn main() {
         if report.starts_with("ok:") { return; }
         std::process::exit(1);
     }
+    // `--check-recording <file>` records the microphone, an output and a short
+    // screen video from inside the app, writes a report and exits. On macOS it
+    // must run as the app (`open MacroPad.app --args --check-recording <file>`)
+    // so the app's own permissions apply.
+    if let Some(position) = args.iter().position(|arg| arg == "--check-recording") {
+        let report = macropad_lib::recording_check();
+        if let Some(path) = args.get(position + 1) {
+            let _ = std::fs::write(path, format!("{report}\n"));
+        }
+        println!("MacroPad {} recording check:\n{report}", macropad_lib::VERSION);
+        return;
+    }
     macropad_lib::run();
 }

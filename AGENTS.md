@@ -103,7 +103,19 @@ certificate (keychain `~/Library/Keychains/macropad-signing.keychain-db`, its
 password in `~/.macropad-signing-password`, both only on the Mac). A stable
 signature keeps the Screen & System Audio Recording permission between builds;
 an ad-hoc signature changes every build and macOS asks again. `Info.plist`
-declares the microphone and system-audio usage that recordings need.
+declares the microphone and system-audio usage that recordings need, and
+`Entitlements.plist` grants `com.apple.security.device.audio-input`: a signed
+build runs with the hardened runtime, which otherwise refuses the microphone
+without asking and records silence.
+
+To check recordings with the app's own permissions (an SSH session has none):
+
+```sh
+ssh mac 'open -W -n ~/www/MacroPad/src-tauri/target/release/bundle/macos/MacroPad.app --args --check-recording /tmp/mp-check.txt; cat /tmp/mp-check.txt'
+```
+
+It reports the microphone, the default output while a chime plays, and a
+3-second screen video with sound.
 
 ## Status
 

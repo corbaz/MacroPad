@@ -32,6 +32,13 @@ pub fn audio_self_test() -> String {
     }
 }
 
+/// Records every source a recording uses and reports what came in. See
+/// `--check-recording`.
+pub fn recording_check() -> String {
+    // The test video goes to the temporary folder, not among the owner's recordings.
+    platform::recording_check::run(&std::env::temp_dir())
+}
+
 const APP_DIR: &str = "MacroPad";
 
 #[derive(Serialize, Clone)]

@@ -7,6 +7,7 @@ pub mod launcher;
 pub mod permissions;
 pub mod capture;
 pub mod recorder;
+pub mod recording_check;
 pub mod screen;
 #[cfg(windows)]
 pub mod screens_windows;

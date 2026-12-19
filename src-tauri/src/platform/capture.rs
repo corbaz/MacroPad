@@ -189,7 +189,7 @@ fn is_silent(sound: &Sound) -> bool {
 
 /// Loudness of the parts that carry sound: pauses would make speech and
 /// music look quieter than they are.
-fn active_rms(samples: &[f32]) -> f32 {
+pub(crate) fn active_rms(samples: &[f32]) -> f32 {
     let (sum, count) = samples.iter().filter(|s| s.abs() > 0.01).fold((0.0f64, 0usize), |(sum, count), s| (sum + f64::from(s * s), count + 1));
     if count == 0 { 0.0 } else { (sum / count as f64).sqrt() as f32 }
 }
