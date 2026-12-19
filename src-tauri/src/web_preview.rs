@@ -1,6 +1,6 @@
 //! Pictures for keys that open web addresses or image files: the thumbnail of a
-//! YouTube video or the image itself as the key background, and the site's
-//! favicon as the icon of any other address.
+//! YouTube video, the image itself or the page's preview picture as the key
+//! background, and the site's favicon as the icon.
 
 use std::io::Cursor;
 use std::path::Path;
@@ -13,8 +13,8 @@ pub enum Preview {
     Background(Vec<u8>),
     /// Shown as the key icon, as a PNG.
     Icon(Vec<u8>),
-    /// A post's picture covering the key, with the site's icon in the middle:
-    /// social network links to videos and photos.
+    /// A page's preview picture covering the key, with the site's icon in the
+    /// middle.
     Badged { background: Vec<u8>, icon: Vec<u8> },
 }
 
@@ -57,19 +57,20 @@ pub fn for_url(url: &str) -> Option<Preview> {
         return background(&bytes).map(Preview::Background);
     }
     let html = String::from_utf8_lossy(&bytes);
-    let favicon = favicon_candidates(url, &html)
-        .into_iter()
-        .find_map(|candidate| download(&agent, &candidate).and_then(|(bytes, _)| icon(&bytes)));
-    if social {
-        let picture = og_image(url, &html).and_then(|address| download(&agent, &address)).and_then(|(bytes, _)| background(&bytes));
-        if let Some(picture) = picture {
-            return Some(match favicon {
-                Some(icon) => Preview::Badged { background: picture, icon },
-                None => Preview::Background(picture),
-            });
-        }
+    page_preview(url, &html, |address| download(&agent, address).map(|(bytes, _)| bytes))
+}
+
+/// The picture for a downloaded page: the preview picture it declares covers
+/// the key with the site's favicon in the middle; without one, the favicon is
+/// the key icon. `fetch` downloads an address.
+fn page_preview(url: &str, html: &str, fetch: impl Fn(&str) -> Option<Vec<u8>>) -> Option<Preview> {
+    let favicon = favicon_candidates(url, html).into_iter().find_map(|candidate| fetch(&candidate).and_then(|bytes| icon(&bytes)));
+    let picture = og_image(url, html).and_then(|address| fetch(&address)).and_then(|bytes| background(&bytes));
+    match (picture, favicon) {
+        (Some(background), Some(icon)) => Some(Preview::Badged { background, icon }),
+        (Some(background), None) => Some(Preview::Background(background)),
+        (None, favicon) => favicon.map(Preview::Icon),
     }
-    favicon.map(Preview::Icon)
 }
 
 /// The preview picture a page declares with `<meta property="og:image">`.
@@ -306,6 +307,34 @@ mod tests {
         assert_eq!(og_image("https://x.com/", "<meta charset=utf-8>"), None);
     }
 
+    fn png_of(width: u32, height: u32) -> Vec<u8> {
+        let mut out = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(width, height, image::Rgba([0, 90, 200, 255])))
+            .write_to(&mut out, image::ImageFormat::Png)
+            .unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn any_page_with_a_preview_picture_gets_it_as_background() {
+        let html = r#"<meta property="og:image" content="/cover.jpg"><link rel="icon" href="/fav.png">"#;
+        let fetch = |address: &str| match address {
+            "https://www.clarin.com/cover.jpg" => Some(png_of(640, 360)),
+            "https://www.clarin.com/fav.png" => Some(png_of(32, 32)),
+            _ => None,
+        };
+        assert!(matches!(page_preview("https://www.clarin.com/", html, fetch), Some(Preview::Badged { .. })));
+
+        // Without a favicon the picture alone covers the key.
+        let no_icon = |address: &str| (address == "https://www.clarin.com/cover.jpg").then(|| png_of(640, 360));
+        assert!(matches!(page_preview("https://www.clarin.com/", html, no_icon), Some(Preview::Background(_))));
+
+        // Pages without a preview picture keep the favicon as their icon.
+        let plain = r#"<link rel="icon" href="/fav.png">"#;
+        assert!(matches!(page_preview("https://www.clarin.com/", plain, fetch), Some(Preview::Icon(_))));
+        assert_eq!(page_preview("https://www.clarin.com/", "<p></p>", |_| None), None);
+    }
+
     #[test]
     fn youtube_addresses_give_their_video_id() {
         assert_eq!(youtube_id("https://www.youtube.com/watch?v=dQw4w9WgXcQ"), Some("dQw4w9WgXcQ".to_string()));
@@ -388,7 +417,7 @@ mod tests {
     #[ignore]
     fn real_previews() {
         assert!(matches!(for_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ"), Some(Preview::Background(_))));
-        assert!(matches!(for_url("https://www.clarin.com"), Some(Preview::Icon(_))));
+        assert!(matches!(for_url("https://www.clarin.com"), Some(Preview::Badged { .. })));
         assert!(matches!(for_url("https://www.rust-lang.org/static/images/rust-logo-blk.svg"), None | Some(_)));
     }
 }
