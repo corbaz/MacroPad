@@ -52,6 +52,10 @@ function Set-VersionInFile {
 if (Test-Path (Join-Path $root 'src-tauri/Cargo.toml')) {
     Set-VersionInFile 'src-tauri/Cargo.toml' '(?m)^version\s*=\s*"\d+\.\d+\.\d+"'
 }
+if (Test-Path (Join-Path $root 'src-tauri/Cargo.lock')) {
+    # Otherwise the lock keeps the previous version until the next build.
+    Set-VersionInFile 'src-tauri/Cargo.lock' '(?m)^name = "macropad"\r?\nversion = "\d+\.\d+\.\d+"'
+}
 if (Test-Path (Join-Path $root 'src-tauri/tauri.conf.json')) {
     Set-VersionInFile 'src-tauri/tauri.conf.json' '"version"\s*:\s*"\d+\.\d+\.\d+"'
 }
