@@ -1918,14 +1918,16 @@ checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 
 [[package]]
 name = "macropad"
-version = "2026.1218.2007"
+version = "2026.1218.2049"
 dependencies = [
  "arboard",
+ "block2",
  "cpal",
  "dirs 6.0.0",
  "image",
  "log",
  "mp3lame-encoder",
+ "objc2",
  "objc2-app-kit",
  "objc2-foundation",
  "serde",

@@ -1,6 +1,6 @@
 [package]
 name = "macropad"
-version = "2026.1218.2049"
+version = "2026.1218.2107"
 description = "Stream Deck style launcher pad for Windows and macOS"
 authors = ["Julio Cesar Corbaz"]
 license = "MIT"
@@ -54,6 +54,8 @@ windows = { version = "0.61", features = [
 windows-core = "0.61"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+block2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString"] }
 

@@ -592,6 +592,7 @@ fn heard_output(app: &App) -> Option<platform::AudioDevice> {
 /// empty key.
 #[tauri::command]
 fn start_recording(state: tauri::State<'_, Shared>) -> Result<(), String> {
+    platform::permissions::microphone()?;
     with_app(state, |app| {
         if app.recorder.is_some() || app.screen.is_some() {
             return Err("a recording is already running".into());
@@ -620,6 +621,7 @@ fn list_screens() -> Vec<platform::screen::Screen> {
 /// what is heard, plus the output of that screen when it is another device.
 #[tauri::command]
 fn start_screen_recording(state: tauri::State<'_, Shared>, screen: Option<usize>) -> Result<(), String> {
+    platform::permissions::microphone()?;
     with_app(state, |app| {
         if app.recorder.is_some() || app.screen.is_some() {
             return Err("a recording is already running".into());

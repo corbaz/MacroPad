@@ -4,6 +4,7 @@ pub mod drop_target;
 pub mod enhancer;
 pub mod icon;
 pub mod launcher;
+pub mod permissions;
 pub mod capture;
 pub mod recorder;
 pub mod screen;
