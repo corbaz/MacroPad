@@ -2428,3 +2428,40 @@ body {
 .canvas-grid {
   align-content: center;
 }
+
+/* ---------- Config: the panel bar, both columns the same height and centred ---------- */
+
+.panel-bar {
+  grid-template-columns: minmax(0, 1fr) 196px;
+  gap: 18px;
+  align-items: center;
+  padding: 16px 18px;
+}
+
+.panel-chooser {
+  gap: 10px;
+}
+
+.panel-chips {
+  gap: 8px;
+}
+
+.panel-chip {
+  height: 32px;
+}
+
+.panel-naming {
+  display: grid;
+  gap: 6px;
+}
+
+.panel-naming .field {
+  margin: 0;
+}
+
+.panel-naming .field-hint {
+  min-height: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

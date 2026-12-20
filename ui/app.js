@@ -1350,7 +1350,7 @@ function renderPanelBar() {
   const naming = el("div", "panel-naming");
   naming.append(
     field("Tab name", name),
-    el("p", "field-hint", fixed ? "Favorites always keeps its name." : "Shown on the tab. Leave it empty for the default name."),
+    el("p", "field-hint", fixed ? "Favorites keeps its name." : "Left empty, the tab shows its default name."),
   );
   bar.append(chooser, naming);
   return bar;
