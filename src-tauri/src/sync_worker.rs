@@ -68,8 +68,15 @@ pub fn start(handle: AppHandle, shared: Shared, dir: PathBuf) {
         let mut failing = false;
         loop {
             let now_asked = asked.recv_timeout(LOOK).is_ok();
+            // Several opens in a row ask for one round.
+            while asked.try_recv().is_ok() {}
             let Some(local) = shared.lock().ok().map(|app| sync::share(&app.config, sync::this_os(), 0)) else { continue };
             let changed_here = state.layout.as_ref() != Some(&local);
+            // Remember when the layout started to differ; an undone change forgets it.
+            if changed_here != (state.changed_at > 0) {
+                state.changed_at = if changed_here { now_ms() } else { 0 };
+                save_state(&state_path, &state);
+            }
             // After a failure, wait for the next read instead of retrying every few seconds.
             let due = now_asked || Instant::now() >= next_read || (changed_here && !failing);
             if !due {
@@ -110,22 +117,27 @@ fn round(handle: &AppHandle, shared: &Shared, github: &mut Option<GitHub>, state
     }
     let Some(hub) = github.as_ref() else { return Err("GitHub is not connected".into()) };
     let stored = hub.read()?;
-    let now = now_ms();
-    match sync::decide(state, &local, stored.as_ref().map(|s| (s.sha.as_str(), s.layout.updated)), now) {
+    if stored.as_ref().is_some_and(|s| s.layout.format > sync::FORMAT) {
+        return Err("the shared layout comes from a newer MacroPad: update this one".into());
+    }
+    match sync::decide(state, &local, stored.as_ref().map(|s| (s.sha.as_str(), s.layout.updated))) {
         Step::Nothing => Ok(()),
         Step::Push => {
-            let layout = SharedLayout { updated: now, ..local.clone() };
+            // The time of the change, so the other computer compares like with like.
+            let updated = if state.changed_at > 0 { state.changed_at } else { now_ms() };
+            let layout = SharedLayout { updated, ..local.clone() };
             let sha = hub.write(&layout, stored.as_ref().map(|s| s.sha.as_str()))?;
-            *state = SyncState { sha, updated: now, layout: Some(local) };
+            *state = SyncState { sha, updated, layout: Some(local), changed_at: 0 };
             Ok(())
         }
         Step::Adopt => {
             let Some(stored) = stored else { return Ok(()) };
-            if stored.layout.format > sync::FORMAT {
-                return Err("the shared layout comes from a newer MacroPad: update this one".into());
-            }
             let here = {
                 let mut app = shared.lock().map_err(|_| "internal state unavailable".to_string())?;
+                // A key edited while the repository was being read: decide again next round.
+                if sync::share(&app.config, sync::this_os(), 0) != local {
+                    return Ok(());
+                }
                 let adopted = sync::adopt(&app.config, &stored.layout, sync::this_os());
                 adopted.validate().map_err(|e| format!("the shared layout is not valid: {e}"))?;
                 // The layout it replaces can be put back by hand.
@@ -136,7 +148,7 @@ fn round(handle: &AppHandle, shared: &Shared, github: &mut Option<GitHub>, state
                 app.config = adopted;
                 sync::share(&app.config, sync::this_os(), 0)
             };
-            *state = SyncState { sha: stored.sha, updated: stored.layout.updated, layout: Some(here) };
+            *state = SyncState { sha: stored.sha, updated: stored.layout.updated, layout: Some(here), changed_at: 0 };
             let _ = handle.emit(STATE_CHANGED_EVENT, ());
             fill_pictures(shared);
             let _ = handle.emit(STATE_CHANGED_EVENT, ());

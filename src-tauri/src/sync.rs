@@ -65,6 +65,10 @@ pub struct SyncState {
     /// The layout of this computer when it last pushed or took one, with
     /// `updated` at 0, to tell whether it changed since.
     pub layout: Option<SharedLayout>,
+    /// When this computer's layout first differed from `layout`, 0 while it
+    /// does not: a change made offline keeps the time it was made.
+    #[serde(default)]
+    pub changed_at: u64,
 }
 
 /// What a sync round does.
@@ -78,10 +82,10 @@ pub enum Step {
 }
 
 /// Decides a sync round: a change on one side only travels to the other; when
-/// both sides changed, the newest change wins.
+/// both sides changed, the change made last wins.
 /// A computer that never synced takes the stored layout rather than writing
 /// over it with its own.
-pub fn decide(state: &SyncState, local: &SharedLayout, remote: Option<(&str, u64)>, now: u64) -> Step {
+pub fn decide(state: &SyncState, local: &SharedLayout, remote: Option<(&str, u64)>) -> Step {
     let Some((sha, updated)) = remote else { return Step::Push };
     if state.layout.is_none() {
         return Step::Adopt;
@@ -92,7 +96,7 @@ pub fn decide(state: &SyncState, local: &SharedLayout, remote: Option<(&str, u64
         (false, false) => Step::Nothing,
         (true, false) => Step::Push,
         (false, true) => Step::Adopt,
-        (true, true) if now >= updated => Step::Push,
+        (true, true) if state.changed_at >= updated => Step::Push,
         (true, true) => Step::Adopt,
     }
 }
@@ -270,24 +274,35 @@ mod tests {
     }
 
     #[test]
+    fn an_old_change_made_offline_does_not_replace_a_newer_one_from_the_other_computer() {
+        let layout = share(&windows_layout(), "windows", 0);
+        let mut changed = layout.clone();
+        changed.tab_names.insert("custom2".into(), "Music".into());
+        // Edited here at 10:00 while offline; the Mac pushed at 11:00; back online at 12:00.
+        let state = SyncState { sha: "v1".into(), updated: 100, layout: Some(layout), changed_at: 10 };
+        assert_eq!(decide(&state, &changed, Some(("v2", 11))), Step::Adopt);
+    }
+
+    #[test]
     fn a_change_travels_from_the_side_that_made_it_and_the_newest_wins() {
         let layout = share(&windows_layout(), "windows", 0);
         let mut changed = layout.clone();
         changed.tab_names.insert("custom2".into(), "Music".into());
-        let agreed = SyncState { sha: "v1".into(), updated: 100, layout: Some(layout.clone()) };
+        // The local change was made at 500.
+        let agreed = SyncState { sha: "v1".into(), updated: 100, layout: Some(layout.clone()), changed_at: 500 };
         // Nothing stored yet: this computer writes the first one.
-        assert_eq!(decide(&SyncState::default(), &layout, None, 500), Step::Push);
+        assert_eq!(decide(&SyncState::default(), &layout, None), Step::Push);
         // Same layout, same version: nothing to do.
-        assert_eq!(decide(&agreed, &layout, Some(("v1", 100)), 500), Step::Nothing);
+        assert_eq!(decide(&agreed, &layout, Some(("v1", 100))), Step::Nothing);
         // Changed here only.
-        assert_eq!(decide(&agreed, &changed, Some(("v1", 100)), 500), Step::Push);
+        assert_eq!(decide(&agreed, &changed, Some(("v1", 100))), Step::Push);
         // Changed on the other computer only.
-        assert_eq!(decide(&agreed, &layout, Some(("v2", 300)), 500), Step::Adopt);
-        // Changed on both: the newest wins.
-        assert_eq!(decide(&agreed, &changed, Some(("v2", 300)), 500), Step::Push);
-        assert_eq!(decide(&agreed, &changed, Some(("v2", 900)), 500), Step::Adopt);
+        assert_eq!(decide(&agreed, &layout, Some(("v2", 300))), Step::Adopt);
+        // Changed on both: the newest change wins, by when it was made.
+        assert_eq!(decide(&agreed, &changed, Some(("v2", 300))), Step::Push);
+        assert_eq!(decide(&agreed, &changed, Some(("v2", 900))), Step::Adopt);
         // A first start with a layout already stored takes it.
-        assert_eq!(decide(&SyncState::default(), &layout, Some(("v1", 100)), 500), Step::Adopt);
+        assert_eq!(decide(&SyncState::default(), &layout, Some(("v1", 100))), Step::Adopt);
     }
 
     #[test]
@@ -309,5 +324,18 @@ mod tests {
         config.set_button(key("system", 0, "Calculator", Action::Launch { target: "calc.exe".into() })).unwrap();
         let stored = config.button("system", 0).unwrap();
         assert_eq!(stored.other_os.get("macos").map(String::as_str), Some("/System/Applications/Calculator.app"));
+        // Fixing its path here keeps it too.
+        config.set_button(key("system", 0, "Calculator", Action::Launch { target: r"C:\Windows\calc.exe".into() })).unwrap();
+        assert_eq!(config.button("system", 0).unwrap().other_os.len(), 1);
+    }
+
+    #[test]
+    fn a_different_program_dropped_on_a_key_does_not_keep_the_old_one_of_the_other_system() {
+        let mut config = Config::default_config();
+        let mut chrome = key("internet", 0, "Chrome", Action::Launch { target: "chrome.exe".into() });
+        chrome.other_os.insert("macos".into(), "/Applications/Google Chrome.app".into());
+        config.set_button(chrome).unwrap();
+        config.set_button(key("internet", 0, "Firefox", Action::Launch { target: "firefox.exe".into() })).unwrap();
+        assert!(config.button("internet", 0).unwrap().other_os.is_empty());
     }
 }

@@ -257,12 +257,15 @@ impl Config {
     }
 
     /// Inserts or replaces a button. The button is validated before being stored.
-    /// A program key that replaces another one keeps the programs it had on the
-    /// owner's other computers.
+    /// The same program chosen again, or given its first path here, keeps the
+    /// paths it has on the owner's other computers; a different program does not.
     pub fn set_button(&mut self, mut button: Button) -> Result<(), ConfigError> {
         if let (Action::Launch { .. }, Some(previous)) = (&button.action, self.button(&button.tab, button.slot)) {
-            if button.other_os.is_empty() && matches!(previous.action, Action::Launch { .. }) {
-                button.other_os = previous.other_os.clone();
+            if let Action::Launch { target } = &previous.action {
+                let same_program = target.trim().is_empty() || previous.title.trim().eq_ignore_ascii_case(button.title.trim());
+                if button.other_os.is_empty() && same_program {
+                    button.other_os = previous.other_os.clone();
+                }
             }
         }
         let mut candidate = self.clone();

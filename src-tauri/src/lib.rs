@@ -196,7 +196,7 @@ fn press_button(state: tauri::State<'_, Shared>, tab: String, slot: usize) -> Re
             .cloned()
             .ok_or_else(|| format!("no button is assigned to {tab}/{slot}"))?;
         match &button.action {
-            Action::Launch { target } if target.is_empty() => {
+            Action::Launch { target } if target.trim().is_empty() => {
                 Err(format!("\"{}\" has no program on this computer yet: drop one on the key or edit it", button.title))
             }
             Action::Launch { target } | Action::Url { url: target } => {
