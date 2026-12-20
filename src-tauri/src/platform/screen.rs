@@ -274,6 +274,27 @@ pub fn screens() -> Vec<Screen> {
     }
 }
 
+/// Whether the panel opens on the TV. On Windows the pad drives the TV it is
+/// plugged into; on macOS it opens on the main screen.
+#[cfg(windows)]
+pub const PANEL_ON_TV: bool = true;
+#[cfg(not(windows))]
+pub const PANEL_ON_TV: bool = false;
+
+/// The screen the panel opens on: one with "TV" as a word of its name when
+/// `on_tv`, else the main screen, else the first one.
+pub fn panel_screen(screens: &[Screen], on_tv: bool) -> Option<&Screen> {
+    let is_tv = |screen: &&Screen| screen.name.split(|c: char| !c.is_alphanumeric()).any(|word| word.eq_ignore_ascii_case("tv"));
+    let tv = if on_tv { screens.iter().find(is_tv) } else { None };
+    tv.or_else(|| screens.iter().find(|screen| screen.primary)).or_else(|| screens.first())
+}
+
+/// Top-left corner that centres a window of this size on the area.
+pub fn centred(area: &Area, width: u32, height: u32) -> (i32, i32) {
+    let offset = |space: u32, size: u32| (space.saturating_sub(size) / 2) as i32;
+    (area.x + offset(area.width, width), area.y + offset(area.height, height))
+}
+
 /// The output that belongs to a screen: a TV or monitor that plays sound over
 /// its cable shows up as an output named after it.
 pub fn output_of<'a>(screen: &Screen, outputs: &'a [super::AudioDevice]) -> Option<&'a super::AudioDevice> {
@@ -344,6 +365,20 @@ mod tests {
         assert_eq!(output_of(&screen("Beyond TV"), &outputs).map(|o| o.id.as_str()), Some("Beyond TV (3- High Definition Audio Device)"));
         assert!(output_of(&screen("DELL P2419H"), &outputs).is_none());
         assert!(output_of(&screen(""), &outputs).is_none());
+    }
+
+    #[test]
+    fn the_panel_opens_on_the_tv_or_on_the_main_screen() {
+        let screen = |name: &str, x: i32, primary: bool| Screen { name: name.into(), area: Area { x, y: 0, width: 1920, height: 1080 }, primary };
+        let desk = [screen("HP N246v", 0, true), screen("Beyond TV", 1920, false), screen("", 3840, false)];
+        assert_eq!(panel_screen(&desk, true).map(|s| s.name.as_str()), Some("Beyond TV"));
+        assert_eq!(panel_screen(&desk, false).map(|s| s.name.as_str()), Some("HP N246v"));
+        // "TV" must be a word of the name, and without a TV the main screen is used.
+        let no_tv = [screen("DELL P2419H", 0, false), screen("TVS Monitor", 1920, false), screen("HP N246v", 3840, true)];
+        assert_eq!(panel_screen(&no_tv, true).map(|s| s.name.as_str()), Some("HP N246v"));
+        assert!(panel_screen(&[], true).is_none());
+        // Centred on the screen, inside it.
+        assert_eq!(centred(&desk[1].area, 780, 860), (1920 + 570, 110));
     }
 
     #[test]

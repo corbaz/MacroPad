@@ -1006,16 +1006,38 @@ fn open_config_folder(state: tauri::State<'_, Shared>) -> Result<(), String> {
 fn show(app: &AppHandle) {
     diagnostics("show");
     let Some(window) = app.get_webview_window("main") else { return };
-    // The first time, the panel opens in the centre of the screen. After that it
-    // reopens wherever the owner left it, which may be another monitor.
+    // The first time, the panel opens in the centre of its screen: the TV on
+    // Windows, the main screen on macOS. After that it reopens wherever the
+    // owner left it, which may be another monitor.
     if !PANEL_PLACED.swap(true, Ordering::Relaxed) {
-        let _ = window.move_window(Position::Center);
+        place_panel(&window);
     }
     // An accessory app has no Dock icon; it must become regular to take keyboard focus.
     #[cfg(target_os = "macos")]
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
     let _ = window.show();
     let _ = window.set_focus();
+}
+
+/// Centres the panel on the screen it opens on. Where the screens cannot be
+/// listed (macOS), the main monitor is used.
+fn place_panel(window: &tauri::WebviewWindow) {
+    use platform::screen::{centred, panel_screen, screens, Area, PANEL_ON_TV};
+    let listed = screens();
+    let area = panel_screen(&listed, PANEL_ON_TV).map(|screen| screen.area).or_else(|| {
+        let monitor = window.primary_monitor().ok().flatten()?;
+        let (position, size) = (monitor.position(), monitor.size());
+        Some(Area { x: position.x, y: position.y, width: size.width, height: size.height })
+    });
+    match (area, window.outer_size()) {
+        (Some(area), Ok(size)) => {
+            let (x, y) = centred(&area, size.width, size.height);
+            let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+        }
+        _ => {
+            let _ = window.move_window(Position::Center);
+        }
+    }
 }
 
 /// Appends a line to the diagnostics file when MACROPAD_DIAGNOSTICS names one.
