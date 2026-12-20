@@ -427,8 +427,8 @@ const TOOL_ICONS = {
 };
 
 /// The star in the top left corner of a used key; padlock, copy, pencil and
-/// trash in the bottom right one, where they leave the icon and name free. An
-/// active star or closed padlock stays visible; the rest appear on hover.
+/// trash in the top right one, small enough to stay inside the key. An active
+/// star or closed padlock stays visible; the rest appear on hover.
 function keyTools(ref, button) {
   const star = document.createElement("div");
   star.className = "key-tools key-tools-star";

@@ -2466,16 +2466,29 @@ body {
   text-overflow: ellipsis;
 }
 
-/* ---------- Key tools: the star top left, the others bottom right ---------- */
+/* ---------- Key tools: one row along the top, inside the key ---------- */
 
 .key-tools.key-tools-star {
-  top: 9px;
-  left: 9px;
+  top: 7px;
+  left: 7px;
   right: auto;
 }
 
 .key-tools.key-tools-corner {
-  top: auto;
-  bottom: 9px;
-  right: 9px;
+  top: 7px;
+  right: 7px;
+  gap: 3px;
+}
+
+.key-tools-star .key-tool,
+.key-tools-corner .key-tool {
+  width: 19px;
+  height: 19px;
+  border-radius: 5px;
+}
+
+.key-tools-star .key-tool svg,
+.key-tools-corner .key-tool svg {
+  width: 12px;
+  height: 12px;
 }
