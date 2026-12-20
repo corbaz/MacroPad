@@ -69,6 +69,20 @@ Stored in the OS app-data folder (`%APPDATA%\MacroPad` on Windows,
 `~/Library/Application Support/MacroPad` on macOS). Extracted icons are saved as
 PNG files next to it under `icons/`.
 
+## Sync between computers
+
+The layout is shared through `config.json` in the owner's private GitHub
+repository `macropad-sync` (contents API, token from `gh auth token`; the app
+stores no secret). Each app pushes a local change within seconds and reads the
+repository at start, when the panel opens and once a minute; the newest change
+wins. Keys, stars, locks, tab names and theme travel; pictures, the enhancer and
+the audio devices stay on each computer. A program key keeps one program per OS
+(`other_os` in the config); on a computer without one it asks for it. Before a
+shared layout replaces the local one, the config is copied to
+`config.before-sync.toml`; `sync.json` remembers the last agreed version. The
+footer shows "Synced" or the reason it is not. Without a logged-in `gh`
+(`gh auth login`) the app works as before.
+
 ## Working rules
 
 - **Always test.** Every change ships with a passing check: `cargo test`,

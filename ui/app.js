@@ -171,6 +171,7 @@ function render() {
   renderTabs();
   renderBody();
   document.getElementById("version").textContent = `v${state.version}`;
+  renderSync();
   document.getElementById("footer-hint").textContent = HINTS[currentTab] ?? HINTS.internet;
 }
 
@@ -1575,7 +1576,19 @@ function renderInspector() {
     }
     fields.append(field(draft.type === "url" ? "Web address" : "Application, file or folder", target, ...extras));
   }
-  fields.append(el("p", "field-hint", example.hint));
+  // A key made on the other computer may have no program here yet: say which
+  // one it opens there, so the matching one is chosen here.
+  const elsewhere = draft.type === "launch" && button && !reference(button.action) ? Object.entries(button.other_os ?? {}) : [];
+  const OS_NAMES = { windows: "Windows", macos: "the Mac" };
+  fields.append(
+    el(
+      "p",
+      "field-hint",
+      elsewhere.length
+        ? `On ${OS_NAMES[elsewhere[0][0]] ?? elsewhere[0][0]} this key opens ${elsewhere[0][1]}. Choose the program for this computer.`
+        : example.hint,
+    ),
+  );
 
   async function saveKey() {
     const action = { type: draft.type };
@@ -1678,6 +1691,34 @@ function needsTarget(type) {
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") invoke("hide_panel");
+});
+
+// The layout shared with the other computer: a dot that is green when it is in
+// step, amber with the reason when it is not.
+function renderSync() {
+  const badge = document.getElementById("sync-status");
+  const status = state.sync ?? "";
+  badge.hidden = !status;
+  const ok = status === "Synced";
+  badge.classList.toggle("is-ok", ok);
+  badge.textContent = ok ? "Synced" : "Not synced";
+  badge.title = ok ? "The layout is shared with your other computer through GitHub" : status;
+}
+
+listen("pad://sync-status", (event) => {
+  state.sync = event.payload;
+  renderSync();
+});
+
+// A layout made on the other computer came in: reload everything.
+listen("pad://state-changed", async () => {
+  try {
+    Object.assign(state, await invoke("get_state"));
+    applyTheme();
+    render();
+  } catch (error) {
+    show(String(error), true);
+  }
 });
 
 listen("pad://audio-changed", (event) => {

@@ -29,8 +29,6 @@ pub struct SharedLayout {
     pub theme: Theme,
     #[serde(default)]
     pub tab_names: BTreeMap<String, String>,
-    pub boost: f32,
-    pub preset: String,
     pub keys: Vec<SharedKey>,
 }
 
@@ -58,6 +56,47 @@ pub enum SharedAction {
     Macro { name: String },
 }
 
+/// What this computer last agreed with the repository, kept next to the
+/// configuration: the stored version, its time and the layout as it was then.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct SyncState {
+    pub sha: String,
+    pub updated: u64,
+    /// The layout of this computer when it last pushed or took one, with
+    /// `updated` at 0, to tell whether it changed since.
+    pub layout: Option<SharedLayout>,
+}
+
+/// What a sync round does.
+#[derive(Debug, PartialEq)]
+pub enum Step {
+    Nothing,
+    /// Write this computer's layout to the repository.
+    Push,
+    /// Take the repository's layout.
+    Adopt,
+}
+
+/// Decides a sync round: a change on one side only travels to the other; when
+/// both sides changed, the newest change wins.
+/// A computer that never synced takes the stored layout rather than writing
+/// over it with its own.
+pub fn decide(state: &SyncState, local: &SharedLayout, remote: Option<(&str, u64)>, now: u64) -> Step {
+    let Some((sha, updated)) = remote else { return Step::Push };
+    if state.layout.is_none() {
+        return Step::Adopt;
+    }
+    let local_changed = state.layout.as_ref() != Some(local);
+    let remote_changed = sha != state.sha;
+    match (local_changed, remote_changed) {
+        (false, false) => Step::Nothing,
+        (true, false) => Step::Push,
+        (false, true) => Step::Adopt,
+        (true, true) if now >= updated => Step::Push,
+        (true, true) => Step::Adopt,
+    }
+}
+
 /// The shared document for this configuration, as made on `os` at `updated`.
 pub fn share(config: &Config, os: &str, updated: u64) -> SharedLayout {
     SharedLayout {
@@ -66,8 +105,6 @@ pub fn share(config: &Config, os: &str, updated: u64) -> SharedLayout {
         machine: os.to_string(),
         theme: config.theme,
         tab_names: config.tab_names.clone(),
-        boost: config.enhancer.boost,
-        preset: config.enhancer.preset.clone(),
         keys: config.buttons.iter().map(|button| share_key(button, os)).collect(),
     }
 }
@@ -92,16 +129,13 @@ fn share_key(button: &Button, os: &str) -> SharedKey {
 }
 
 /// This computer's configuration with the shared layout taken in: keys, tab
-/// names, theme, boost and curve come from `shared`; the output device, the
-/// switch and the balance of the enhancer stay as they are. A key that keeps
-/// its action keeps its pictures.
+/// names and theme come from `shared`; the enhancer stays as it is, since every
+/// start resets its boost and curve. A key that keeps its action keeps its
+/// pictures.
 pub fn adopt(local: &Config, shared: &SharedLayout, os: &str) -> Config {
     let mut config = local.clone();
     config.theme = shared.theme;
     config.tab_names = shared.tab_names.clone();
-    config.enhancer.boost = shared.boost;
-    config.enhancer.preset = shared.preset.clone();
-    config.enhancer = config.enhancer.normalized();
     config.buttons = shared
         .keys
         .iter()
@@ -168,7 +202,7 @@ mod tests {
     fn the_shared_document_holds_the_layout_and_names_programs_by_system() {
         let shared = share(&windows_layout(), "windows", 1_000);
         assert_eq!((shared.format, shared.updated, shared.machine.as_str()), (FORMAT, 1_000, "windows"));
-        assert_eq!((shared.theme, shared.boost, shared.preset.as_str()), (Theme::Light, 2.0, "rock"));
+        assert_eq!(shared.theme, Theme::Light);
         assert_eq!(shared.tab_names.get("custom1").map(String::as_str), Some("Work"));
         let chrome = shared.keys.iter().find(|k| k.tab == "internet" && k.slot == 0).unwrap();
         assert!(chrome.favorite);
@@ -176,9 +210,9 @@ mod tests {
             chrome.action,
             SharedAction::Launch { programs: BTreeMap::from([("windows".to_string(), r"C:\Program Files\Google\Chrome\chrome.exe".to_string())]) }
         );
-        // The JSON names no device and no picture of this computer.
+        // The JSON names no device, no enhancer setting and no picture of this computer.
         let json = serde_json::to_string(&shared).unwrap();
-        for private in ["{tv}", "Beyond TV", "chrome.png", "youtube-bg.png"] {
+        for private in ["{tv}", "Beyond TV", "chrome.png", "youtube-bg.png", "rock", "boost"] {
             assert!(!json.contains(private), "{private} must stay on this computer: {json}");
         }
     }
@@ -193,7 +227,9 @@ mod tests {
         let adopted = adopt(&mac, &shared, "macos");
         assert!(adopted.validate().is_ok());
         assert_eq!(adopted.tab_label("custom1"), "Work");
-        assert_eq!((adopted.theme, adopted.enhancer.boost, adopted.enhancer.preset.as_str()), (Theme::Light, 2.0, "rock"));
+        assert_eq!(adopted.theme, Theme::Light);
+        // The whole enhancer stays as this computer has it.
+        assert_eq!(adopted.enhancer, mac.enhancer);
         assert_eq!((adopted.enhancer.enabled, adopted.enhancer.output.as_str()), (false, "94"));
         assert_eq!(adopted.enhancer.output_name, "Bocinas de MacBook Pro");
         // The Windows program is kept for Windows; the Mac has none yet.
@@ -231,6 +267,27 @@ mod tests {
         let after = adopt(&mac, &share(&windows, "windows", 2_000), "macos");
         assert!(after.button("internet", 1).is_none());
         assert!(after.button("internet", 0).is_some());
+    }
+
+    #[test]
+    fn a_change_travels_from_the_side_that_made_it_and_the_newest_wins() {
+        let layout = share(&windows_layout(), "windows", 0);
+        let mut changed = layout.clone();
+        changed.tab_names.insert("custom2".into(), "Music".into());
+        let agreed = SyncState { sha: "v1".into(), updated: 100, layout: Some(layout.clone()) };
+        // Nothing stored yet: this computer writes the first one.
+        assert_eq!(decide(&SyncState::default(), &layout, None, 500), Step::Push);
+        // Same layout, same version: nothing to do.
+        assert_eq!(decide(&agreed, &layout, Some(("v1", 100)), 500), Step::Nothing);
+        // Changed here only.
+        assert_eq!(decide(&agreed, &changed, Some(("v1", 100)), 500), Step::Push);
+        // Changed on the other computer only.
+        assert_eq!(decide(&agreed, &layout, Some(("v2", 300)), 500), Step::Adopt);
+        // Changed on both: the newest wins.
+        assert_eq!(decide(&agreed, &changed, Some(("v2", 300)), 500), Step::Push);
+        assert_eq!(decide(&agreed, &changed, Some(("v2", 900)), 500), Step::Adopt);
+        // A first start with a layout already stored takes it.
+        assert_eq!(decide(&SyncState::default(), &layout, Some(("v1", 100)), 500), Step::Adopt);
     }
 
     #[test]

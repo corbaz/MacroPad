@@ -2517,3 +2517,28 @@ body {
   --key-top: #c6ecf8;
   --key-bottom: #9fdcf0;
 }
+
+/* ---------- Footer: sync with the other computer ---------- */
+
+.sync-status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 12px;
+  color: #f0a83a;
+  cursor: default;
+}
+
+.sync-status::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 6px currentColor;
+}
+
+.sync-status.is-ok {
+  color: #4fd18b;
+}

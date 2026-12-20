@@ -6,6 +6,7 @@ mod dsp;
 mod platform;
 mod sync;
 mod sync_github;
+mod sync_worker;
 mod web_preview;
 
 use config::{Action, Button, Config, Theme};
@@ -72,6 +73,8 @@ struct AppState {
     backgrounds: BTreeMap<String, String>,
     audio: AudioState,
     enhancer: EnhancerState,
+    /// Result of the last sync with the owner's other computer.
+    sync: String,
 }
 
 #[derive(Serialize, Clone, serde::Deserialize)]
@@ -175,6 +178,7 @@ fn state_of(app: &App) -> Result<AppState, String> {
             boosts: crate::dsp::BOOST_STEPS.to_vec(),
         },
         audio,
+        sync: sync_worker::status(),
     })
 }
 
@@ -192,6 +196,9 @@ fn press_button(state: tauri::State<'_, Shared>, tab: String, slot: usize) -> Re
             .cloned()
             .ok_or_else(|| format!("no button is assigned to {tab}/{slot}"))?;
         match &button.action {
+            Action::Launch { target } if target.is_empty() => {
+                Err(format!("\"{}\" has no program on this computer yet: drop one on the key or edit it", button.title))
+            }
             Action::Launch { target } | Action::Url { url: target } => {
                 platform::launcher::open(target).map_err(|e| format!("could not open {target}: {e}"))
             }
@@ -1007,6 +1014,8 @@ fn open_config_folder(state: tauri::State<'_, Shared>) -> Result<(), String> {
 
 fn show(app: &AppHandle) {
     diagnostics("show");
+    // Opening the panel brings in what changed on the other computer.
+    sync_worker::sync_now();
     let Some(window) = app.get_webview_window("main") else { return };
     // The first time, the panel opens in the centre of its screen: the TV on
     // Windows, the main screen on macOS. After that it reopens wherever the
@@ -1157,7 +1166,8 @@ pub fn run() {
             // desktop takes focus away, and the panel must still be there to receive it.
             // It hides only through its minimize button or the tray icon.
 
-            watch_audio(app.handle().clone(), shared);
+            watch_audio(app.handle().clone(), shared.clone());
+            sync_worker::start(app.handle().clone(), shared, dir);
             if std::env::var_os("MACROPAD_SHOW").is_some() {
                 show(app.handle());
             }
