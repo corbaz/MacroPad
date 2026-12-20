@@ -136,7 +136,7 @@ been compiled on the Mac yet.
 - [x] TOML configuration and tabs
 - [x] Launch keys, drag and drop, icon extraction, web link previews
 - [x] Audio: volume, mute, balance, microphone, output devices, sound test
-- [x] Audio enhancer (equaliser, boost) through VB-Cable
+- [x] Audio enhancer through VB-Cable: ten-band equaliser with the 18 Winamp/VLC presets, boost
 - [x] Recording from empty keys: microphone (MP3), screen video (MP4), screenshot (PNG)
 - [ ] macOS build of the features above
 - [ ] Macros

@@ -24,7 +24,7 @@ function createPreviewBridge() {
     enhancer: {
       settings: { enabled: false, output: "", boost: 1, preset: "flat", balance: 0 },
       available: true,
-      presets: ["flat", "classic", "rock", "pop", "jazz", "voice", "bass", "treble"],
+      presets: ["flat", "classical", "club", "dance", "fullbass", "fullbasstreble", "fulltreble", "headphones", "largehall", "live", "party", "pop", "reggae", "rock", "ska", "soft", "softrock", "techno"],
       boosts: [1, 1.5, 2, 3, 5],
     },
     icons: {},
@@ -255,15 +255,26 @@ function testButton(group, device) {
 // The virtual cable: VB-Cable on Windows, BlackHole on macOS.
 const isCable = (device) => device.name.startsWith("CABLE In") || device.name.startsWith("BlackHole");
 
+// The ten-band curves of Winamp and VLC, with their Spanish names.
 const PRESET_LABELS = {
   flat: "Plano",
-  classic: "Clásica",
-  rock: "Rock",
+  classical: "Clásica",
+  club: "Club",
+  dance: "Dance",
+  fullbass: "Graves+",
+  fullbasstreble: "Graves y agudos",
+  fulltreble: "Agudos+",
+  headphones: "Auriculares",
+  largehall: "Sala grande",
+  live: "En vivo",
+  party: "Fiesta",
   pop: "Pop",
-  jazz: "Jazz",
-  voice: "Voz",
-  bass: "Graves+",
-  treble: "Agudos+",
+  reggae: "Reggae",
+  rock: "Rock",
+  ska: "Ska",
+  soft: "Suave",
+  softrock: "Rock suave",
+  techno: "Techno",
 };
 
 // Enhancer: on/off, volume boost up to 500 % and an equaliser preset. Every
@@ -290,7 +301,7 @@ function renderEnhancer() {
   power.addEventListener("click", () => {
     if (settings.enabled) return apply({ enabled: false });
     const chosen = state.audio.outputs.find((device) => device.is_default && !isCable(device));
-    apply({ enabled: true, ...(chosen ? { output: chosen.id } : {}) });
+    apply({ enabled: true, ...(chosen ? { output: chosen.id, output_name: chosen.name } : {}) });
   });
 
   const boost = segmented(
@@ -301,11 +312,19 @@ function renderEnhancer() {
   boost.title = "Amplificación del volumen; un limitador evita que distorsione";
   boost.addEventListener("change", () => apply({ boost: Number(boost.value) }));
 
-  const preset = segmented(
-    info.presets.map((name) => [name, PRESET_LABELS[name] ?? name]),
-    settings.preset,
-  );
-  preset.classList.add("enhancer-preset");
+  // Eighteen curves: a list, like the equalisers of music players.
+  const preset = document.createElement("select");
+  preset.className = "control enhancer-preset";
+  preset.title = "Curva de ecualización de 10 bandas (las de Winamp y VLC)";
+  preset.setAttribute("aria-label", "Ecualización");
+  for (const name of info.presets) {
+    const option = document.createElement("option");
+    option.value = name;
+    option.textContent = PRESET_LABELS[name] ?? name;
+    preset.append(option);
+  }
+  preset.value = settings.preset;
+  preset.disabled = !settings.enabled;
   preset.addEventListener("change", () => apply({ preset: preset.value }));
 
   // First line: switch and boost; second line: the presets. Dimmed while off.
@@ -1181,8 +1200,8 @@ function listenToDrops() {
 const ACTION_TILES = [
   ["launch", "App", '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9.5 8.5l6 3.5-6 3.5z"/>'],
   ["url", "Website", '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.5 3.5 5.3 3.5 8.5s-1.1 6-3.5 8.5c-2.4-2.5-3.5-5.3-3.5-8.5s1.1-6 3.5-8.5z"/>'],
-  ["volume_up", "Volume +", BUILTIN_ICONS.volume_up],
-  ["volume_down", "Volume −", BUILTIN_ICONS.volume_down],
+  ["volume_up", "Vol +", BUILTIN_ICONS.volume_up],
+  ["volume_down", "Vol −", BUILTIN_ICONS.volume_down],
   ["mute", "Mute", BUILTIN_ICONS.mute],
 ];
 

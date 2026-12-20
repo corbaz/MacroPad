@@ -169,7 +169,7 @@ fn state_of(app: &App) -> Result<AppState, String> {
         enhancer: EnhancerState {
             settings: app.config.enhancer.clone(),
             available: audio.outputs.iter().any(|device| device.name.starts_with(platform::enhancer::CABLE_PLAYBACK)),
-            presets: crate::dsp::PRESETS.iter().map(|(name, _)| *name).collect(),
+            presets: crate::dsp::PRESETS.iter().map(|preset| preset.name).collect(),
             boosts: crate::dsp::BOOST_STEPS.to_vec(),
         },
         audio,

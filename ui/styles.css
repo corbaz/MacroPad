@@ -2382,3 +2382,49 @@ body {
   height: auto;
   aspect-ratio: 1;
 }
+
+/* ---------- Enhancer: one line with switch, boost and the preset list ---------- */
+
+.enhancer {
+  flex-wrap: nowrap;
+}
+
+.enhancer .enhancer-preset {
+  flex: none;
+  flex-basis: auto;
+  width: 150px;
+  height: 26px;
+  font-size: 11px;
+}
+
+.enhancer .enhancer-preset:disabled {
+  opacity: 0.45;
+}
+
+/* ---------- Config: square keys with room between them ---------- */
+
+.editor-work {
+  grid-template-columns: 352px minmax(0, 1fr);
+}
+
+.canvas-grid {
+  gap: 14px;
+  grid-auto-rows: auto;
+  align-content: space-evenly;
+}
+
+.canvas-grid .slot {
+  height: auto;
+  aspect-ratio: 1;
+  min-height: 0;
+  border-radius: 12px;
+}
+
+.action-tiles {
+  gap: 5px;
+}
+
+/* The same space between keys both ways; the grid sits in the middle. */
+.canvas-grid {
+  align-content: center;
+}
