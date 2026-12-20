@@ -11,6 +11,14 @@
       <header class="brand" data-tauri-drag-region="deep">
         <span class="brand-mark"></span>
         <span class="brand-name">MacroPad</span>
+        <div class="top-volume" id="top-volume">
+          <button type="button" class="top-volume-speaker" id="top-volume-speaker" title="Mute" aria-label="Mute or unmute">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" /><path class="waves" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" /><path class="cross" d="M16 9l6 6M22 9l-6 6" /></svg>
+          </button>
+          <input type="range" class="top-volume-slider" id="top-volume-slider" min="0" max="10" step="1" value="0"
+            title="Volume of the output in use" aria-label="Volume of the output in use" />
+          <span class="top-volume-value" id="top-volume-value">0</span>
+        </div>
         <div class="window-controls">
           <button type="button" class="window-button move" id="window-move" data-tauri-drag-region="deep"
             title="Drag to move the panel" aria-label="Move the panel">

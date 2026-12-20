@@ -2574,3 +2574,107 @@ body {
   border-color: rgba(0, 0, 0, 0.1);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
 }
+
+/* ---------- Volume slider on the top strip ---------- */
+
+.top-volume {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-right: 14px;
+  letter-spacing: normal;
+  cursor: default;
+}
+
+.top-volume-speaker {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  color: var(--accent);
+  background: transparent;
+  cursor: pointer;
+}
+
+.top-volume-speaker:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.top-volume-speaker svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.top-volume-speaker svg path:first-child {
+  fill: currentColor;
+}
+
+.top-volume-speaker .cross,
+.top-volume.is-muted .top-volume-speaker .waves {
+  display: none;
+}
+
+.top-volume.is-muted .top-volume-speaker .cross {
+  display: inline;
+}
+
+.top-volume.is-muted .top-volume-speaker {
+  color: var(--danger);
+}
+
+.top-volume-slider {
+  --fill: 0%;
+  width: 132px;
+  height: 16px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.top-volume-slider:focus {
+  outline: none;
+}
+
+.top-volume-slider::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 3px;
+  background: linear-gradient(to right, var(--accent) var(--fill), rgba(255, 255, 255, 0.1) var(--fill));
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+
+.top-volume-slider::-webkit-slider-thumb {
+  width: 13px;
+  height: 13px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: linear-gradient(#f4f4f6, #b9b9c0);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6), 0 0 6px var(--accent-glow);
+  -webkit-appearance: none;
+}
+
+.top-volume.is-muted .top-volume-slider::-webkit-slider-runnable-track {
+  background: linear-gradient(to right, var(--text-faint) var(--fill), rgba(255, 255, 255, 0.1) var(--fill));
+}
+
+.top-volume-value {
+  min-width: 14px;
+  color: var(--text-dim);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+:root[data-theme="light"] .top-volume-slider::-webkit-slider-runnable-track {
+  background: linear-gradient(to right, var(--accent) var(--fill), rgba(0, 0, 0, 0.12) var(--fill));
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2);
+}

@@ -175,7 +175,20 @@ function render() {
   document.getElementById("footer-hint").textContent = HINTS[currentTab] ?? HINTS.internet;
 }
 
+// The volume slider on the top strip: always at hand, on every tab, and it
+// drives whichever output is in use.
+function renderTopVolume() {
+  const { steps, muted } = state.audio;
+  const slider = document.getElementById("top-volume-slider");
+  if (document.activeElement !== slider || !slider.matches(":active")) slider.value = String(steps);
+  slider.style.setProperty("--fill", `${(steps / VOLUME_STEPS) * 100}%`);
+  document.getElementById("top-volume-value").textContent = muted ? "0" : String(steps);
+  document.getElementById("top-volume").classList.toggle("is-muted", muted);
+  document.getElementById("top-volume-speaker").title = muted ? "Unmute" : "Mute";
+}
+
 function renderScreen() {
+  renderTopVolume();
   const { steps, muted, outputs } = state.audio;
   const meter = document.getElementById("meter");
   meter.replaceChildren(
@@ -1728,6 +1741,12 @@ listen("pad://audio-changed", (event) => {
 });
 
 document.getElementById("speaker").addEventListener("click", toggleMute);
+document.getElementById("top-volume-speaker").addEventListener("click", toggleMute);
+document.getElementById("top-volume-slider").addEventListener("input", (event) => {
+  const slider = event.target;
+  slider.style.setProperty("--fill", `${(Number(slider.value) / VOLUME_STEPS) * 100}%`);
+  setVolume(Number(slider.value));
+});
 
 async function toggleMute() {
   const muted = !state.audio.muted;
