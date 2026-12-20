@@ -120,6 +120,13 @@ pub fn set_volume(audio: &impl SystemAudio, steps: u8) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Makes this output the default one and unmutes it: choosing an output means
+/// the owner wants to hear it.
+pub fn choose_output(audio: &impl SystemAudio, id: &str) -> std::io::Result<()> {
+    audio.set_default_output(id)?;
+    audio.set_muted(false)
+}
+
 /// Moves the volume up or down by `delta` steps, within 0 and `VOLUME_STEPS`.
 /// Like `set_volume`, it unmutes.
 pub fn step_volume(audio: &impl SystemAudio, delta: i8) -> std::io::Result<()> {
@@ -290,6 +297,15 @@ mod tests {
         let knob = FakeAudio::new(3, true);
         set_volume(&knob, 8).unwrap();
         assert_eq!((knob.state().unwrap().steps, knob.state().unwrap().muted), (8, false));
+    }
+
+    #[test]
+    fn choosing_an_output_brings_its_sound_back() {
+        // A muted output that is chosen plays at once: choosing it means
+        // the owner wants to hear it.
+        let audio = FakeAudio::new(4, true);
+        choose_output(&audio, "tv").unwrap();
+        assert_eq!((audio.state().unwrap().steps, audio.state().unwrap().muted), (4, false));
     }
 
     #[test]

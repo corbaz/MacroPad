@@ -660,9 +660,11 @@ fn set_output(state: tauri::State<'_, Shared>, id: String) -> Result<(), String>
         // device becomes where the processed sound goes instead.
         if app.config.enhancer.enabled {
             let settings = crate::dsp::Settings { output: id, output_name: String::new(), ..app.config.enhancer.clone() };
-            return apply_enhancer(app, settings).map(|_| ());
+            apply_enhancer(app, settings)?;
+            // The volume controls the enhanced output now: unmute it too.
+            return app.audio.set_muted(false).map_err(|e| e.to_string());
         }
-        app.audio.set_default_output(&id).map_err(|e| e.to_string())
+        platform::choose_output(&app.audio, &id).map_err(|e| e.to_string())
     })
 }
 
@@ -828,7 +830,7 @@ fn store_capture(pending: &Path, name: &str) -> std::io::Result<PathBuf> {
 }
 
 /// Volume every start begins with.
-const START_VOLUME_STEPS: u8 = 10;
+const START_VOLUME_STEPS: u8 = 4;
 /// Microphone volume every start begins with.
 const START_MIC_STEPS: u8 = 9;
 
@@ -1070,7 +1072,7 @@ pub fn run() {
             let icons_dir = dir.join("icons");
             let shared = Arc::new(Mutex::new(App { config_path, icons_dir, config, audio, enhancer: None, recorder: None, screen: None, pending: None }));
             app.manage(shared.clone());
-            // Every start begins from the same sound: volume 10, boost 300 %
+            // Every start begins from the same sound: volume 4, boost 300 %
             // with the Party curve, balance in the middle, microphone 9. Then
             // the enhancer resumes if it was on.
             if let Ok(mut state) = shared.lock() {
