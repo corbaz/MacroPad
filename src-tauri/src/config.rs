@@ -106,6 +106,11 @@ pub struct Button {
     /// A locked key cannot be cleared until it is unlocked.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub locked: bool,
+    /// The program this key opens on the owner's other computers, by
+    /// operating system (`windows`, `macos`). Kept so a shared layout does not
+    /// lose them; a key made elsewhere may have no program on this computer.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub other_os: std::collections::BTreeMap<String, String>,
     pub action: Action,
 }
 
@@ -198,6 +203,7 @@ impl Config {
                 background: None,
                 favorite: false,
                 locked: false,
+                other_os: Default::default(),
                 action,
             });
         }
@@ -251,7 +257,14 @@ impl Config {
     }
 
     /// Inserts or replaces a button. The button is validated before being stored.
-    pub fn set_button(&mut self, button: Button) -> Result<(), ConfigError> {
+    /// A program key that replaces another one keeps the programs it had on the
+    /// owner's other computers.
+    pub fn set_button(&mut self, mut button: Button) -> Result<(), ConfigError> {
+        if let (Action::Launch { .. }, Some(previous)) = (&button.action, self.button(&button.tab, button.slot)) {
+            if button.other_os.is_empty() && matches!(previous.action, Action::Launch { .. }) {
+                button.other_os = previous.other_os.clone();
+            }
+        }
         let mut candidate = self.clone();
         candidate
             .buttons
@@ -394,7 +407,8 @@ impl Config {
             }
             seen.push(key);
             match &button.action {
-                Action::Launch { target } if target.trim().is_empty() => {
+                // A key made on another computer may have no program here yet.
+                Action::Launch { target } if target.trim().is_empty() && button.other_os.is_empty() => {
                     return Err(invalid("launch target must not be empty".to_string()));
                 }
                 Action::Url { url } if !url.contains("://") => {
@@ -458,6 +472,7 @@ mod tests {
             background: None,
             favorite: false,
             locked: false,
+            other_os: Default::default(),
             action,
         }
     }
@@ -529,6 +544,7 @@ mod tests {
                 background: None,
                 favorite: false,
                 locked: false,
+                other_os: Default::default(),
                 action: Action::Launch { target: "b.exe".to_string() },
             })
             .unwrap();

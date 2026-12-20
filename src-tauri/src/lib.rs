@@ -4,6 +4,7 @@ mod config;
 mod drop_resolve;
 mod dsp;
 mod platform;
+mod sync;
 mod web_preview;
 
 use config::{Action, Button, Config, Theme};
@@ -258,7 +259,7 @@ async fn assign_url(state: tauri::State<'_, Shared>, tab: String, slot: usize, u
     let action = Action::Url { url: url.clone() };
     {
         let mut app = shared.lock().map_err(|_| "internal state unavailable".to_string())?;
-        save_key(&mut app, Button { tab: tab.clone(), slot, title: String::new(), icon: None, background: None, favorite: false, locked: false, action: action.clone() })?;
+        save_key(&mut app, Button { tab: tab.clone(), slot, title: String::new(), icon: None, background: None, favorite: false, locked: false, other_os: Default::default(), action: action.clone() })?;
     }
     // The download runs without holding the state, so the panel stays usable.
     let preview = tauri::async_runtime::spawn_blocking(move || web_preview::for_url(&url)).await.ok().flatten();
@@ -385,7 +386,7 @@ fn assign_dropped(app: &mut App, tab: String, slot: usize, paths: &[PathBuf]) ->
             web_preview::Preview::Icon(_) => None,
             web_preview::Preview::Badged { background, .. } => store_png(app, &background),
         });
-    let button = Button { tab, slot, title: dropped.title, icon, background, favorite: false, locked: false, action: dropped.action };
+    let button = Button { tab, slot, title: dropped.title, icon, background, favorite: false, locked: false, other_os: Default::default(), action: dropped.action };
     app.config.set_button(button).map_err(|e| e.to_string())?;
     app.config.save(&app.config_path).map_err(|e| e.to_string())?;
     state_of(app)
@@ -457,7 +458,7 @@ mod tests {
     }
 
     fn key(tab: &str, slot: usize, title: &str, action: Action) -> Button {
-        Button { tab: tab.to_string(), slot, title: title.to_string(), icon: None, background: None, favorite: false, locked: false, action }
+        Button { tab: tab.to_string(), slot, title: title.to_string(), icon: None, background: None, favorite: false, locked: false, other_os: Default::default(), action }
     }
 
     #[test]
