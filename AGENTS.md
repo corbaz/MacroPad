@@ -50,7 +50,15 @@ The version is the build time in Argentina (UTC-3), formatted `yyyy.MMdd.HHmm`
 2. **Internet** — browsers and web apps.
 3. **Sistema** — system applications, depending on the OS.
 4. **Macros** — sequences of actions (later stage).
-5. **Config** — output device selection, button editor.
+5. **Config** — key editor laid out like the Stream Deck software: the panels on
+   top (the chosen one is renamed there), its keys as they sit on the pad, and an
+   inspector for the chosen key (action, title, address, star, lock, test, clear,
+   move or copy to another panel).
+
+Favorites follows Home on the first row. A second row holds six custom tabs
+(`custom1`..`custom6`, 4x4 keys each) that show "Panel 7".."Panel 12" until named.
+Every tab but Config can be renamed (at most 16 characters); the names are kept
+in `[tab_names]` of the config, and an empty name restores the default.
 
 Every key is configurable. A key shows the application icon with its name below.
 

@@ -1,0 +1,32 @@
+# Custom tabs and Config redesign
+
+Objective: a second row of six user-named tabs, editable tab names, and a simpler, Stream Deck style Config tab.
+Branch: main (the owner's repo and the Mac sync from main). Runner: `cargo test --manifest-path src-tauri/Cargo.toml`; UI checked in the browser preview (`ui/index.html`, preview bridge) and in the built app.
+
+## Specs
+
+- S1. A second row of tabs: "otra linea mas de tab sin nombre 6 tab mas". Six extra panels of 4x4 keys, below the current row. Assumption: an unnamed tab shows a neutral placeholder ("Panel 7".."Panel 12") so it can be clicked.
+- S2. "en config se pueden editar los nombre de cada tab". Every tab name can be edited from Config and is stored in the TOML config. Assumption: Config itself keeps its name so the owner can always find it; clearing a name restores the default.
+- S3. "mejoremos como manejarnos en config ... estan medio complicado de entender y debe sesencillos sus funcionalidade editar pesta tab editar titulo delkey elegido la urrl o path del comando mejora su ui/ux principalmente con todas la funcionalidade de esta pestaña eligienod lo mas pro de la comunidad en este tipo de config". Keep every current Config function (choose panel, choose key, action type, title, application or address, save, clear, move/copy to another panel, multi-select clear, favourites view, open settings folder) and lay them out like the Stream Deck software: key canvas on the left mirroring the real grid, property inspector for the chosen key on the right.
+- S4. Both versions (Windows and macOS): "para ambas".
+
+## Tasks
+
+| ID | Specs | Route | Status | Evidence |
+|----|-------|-------|--------|----------|
+| T1 | S1, S2 | inline | done | RED: missing is_custom_tab/rename_tab/tab_label; GREEN 107 tests (config + lib tab tests, flags kept on edit) |
+| T2 | S1 | inline | done | browser preview 780x860: two rows, Home still fits |
+| T3 | S2, S3 | inline | done | browser preview: rename "Panel 7" → "Trabajo" updates the bar; create key on empty slot; Select + Clear (1); light theme |
+| T4 | S4 | inline | in progress | v2026.1220.0823 |
+
+- T1: core: six custom tabs, `tab_names` in config, `rename_tab` command, validation, tests.
+- T2: UI: two-row tab bar.
+- T3: UI: Config redesign (panel list with rename, key canvas, inspector).
+- T4: docs, version bump, Windows and Mac builds, commit and push.
+
+## Log
+
+- L1 (2026-12-20, owner): "otra linea mas de tab sin nombre 6 tab mas en config se pueden editar los nombre de cada tab 2) mejoremos como manejarnos en config a esto me refireo para mejorar estan medio complicado de entender y debe sesencillos sus funcionalidade editar pesta tab editar titulo delkey elegido la urrl o path del comandomejora su ui/ux principalmente con todas la funcionalidade de esta pestaña eligienod lo mas pro de la comunidad en este tipo de config" (screenshots: current tab bar; current Key setup panel).
+- L3: found while building T3: saving a key from Config dropped its star and lock (the editor sends no flags). Fixed in `edit_key`, pinned by `editing_a_key_keeps_its_star_and_lock`.
+- L4: drag-to-reorder stays on the panels themselves; Config's canvas only selects, ticks and takes drops.
+- L2: no questionnaires (owner, earlier): design decisions are taken here and reported. Window stays 780x860; the tab rows get shorter so Home keeps its room.

@@ -12,13 +12,14 @@ function createPreviewBridge() {
   const preview = {
     version: "preview",
     tabs: [
-      { id: "home", label: "Home", slots: 6 },
-      { id: "favorites", label: "Favorites", slots: 16 },
-      { id: "internet", label: "Internet", slots: 16 },
-      { id: "system", label: "System", slots: 16 },
-      { id: "macros", label: "Macros", slots: 16 },
-      { id: "config", label: "Config", slots: 16 },
-    ],
+      ["home", "Home", 6],
+      ["favorites", "Favorites", 16],
+      ["internet", "Internet", 16],
+      ["system", "System", 16],
+      ["macros", "Macros", 16],
+      ["config", "Config", 16],
+      ...[1, 2, 3, 4, 5, 6].map((n) => [`custom${n}`, "", 16]),
+    ].map(([id, label, slots]) => ({ id, label, default_label: label, custom: id.startsWith("custom"), slots })),
     theme: "dark",
     enhancer: {
       settings: { enabled: false, output: "", boost: 1, preset: "flat", balance: 0 },
@@ -66,6 +67,20 @@ function createPreviewBridge() {
       }
       if (command === "set_balance" || command === "set_mic_volume") return null;
       if (command === "transfer_button") return { state: preview, slot: 3 };
+      if (command === "rename_tab") {
+        const tab = preview.tabs.find((item) => item.id === args.tab);
+        tab.label = args.name || tab.default_label;
+        return preview;
+      }
+      if (command === "set_button") {
+        preview.buttons = preview.buttons.filter((b) => !(b.tab === args.button.tab && b.slot === args.button.slot));
+        preview.buttons.push({ ...args.button, title: args.button.title || "Key" });
+        return preview;
+      }
+      if (command === "clear_button") {
+        preview.buttons = preview.buttons.filter((b) => !(b.tab === args.tab && b.slot === args.slot));
+        return preview;
+      }
       if (command === "test_output" || command === "test_input") await new Promise((done) => setTimeout(done, 800));
       return command === "get_state" || command === "set_theme" ? preview : undefined;
     },
@@ -84,7 +99,7 @@ const HINTS = {
   system: "Click a key to run it. Drop a shortcut on the panel; drag a key to reorder.",
   macros: "Macros run a sequence of actions. They are configured from the Config panel.",
   favorites: "Your starred keys from every panel. Click the star on any key to add it here.",
-  config: "Pick a key, describe what it runs and save.",
+  config: "Choose a panel and a key, then pick what it does and save.",
 };
 
 // Top and bottom colour of each key, cycling through the grid like a Stream Deck.
@@ -156,7 +171,7 @@ function render() {
   renderTabs();
   renderBody();
   document.getElementById("version").textContent = `v${state.version}`;
-  document.getElementById("footer-hint").textContent = HINTS[currentTab] ?? "";
+  document.getElementById("footer-hint").textContent = HINTS[currentTab] ?? HINTS.internet;
 }
 
 function renderScreen() {
@@ -342,20 +357,33 @@ function renderRouting(listId, group, devices, command, emptyText) {
   );
 }
 
+// The built-in tabs on the first row, the six owner-named ones on the second.
 function renderTabs() {
-  tabs.replaceChildren(
-    ...state.tabs.map((tab) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = `tab${tab.id === currentTab ? " is-active" : ""}`;
-      button.textContent = tab.label;
-      button.addEventListener("click", () => {
-        currentTab = tab.id;
-        render();
-      });
-      return button;
-    }),
-  );
+  const row = (list) => {
+    const line = document.createElement("div");
+    line.className = "tab-row";
+    line.append(
+      ...list.map((tab) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = `tab${tab.id === currentTab ? " is-active" : ""}${tab.label ? "" : " is-unnamed"}`;
+        button.textContent = tabName(tab);
+        if (!tab.label) button.title = "Name this tab in Config";
+        button.addEventListener("click", () => {
+          currentTab = tab.id;
+          render();
+        });
+        return button;
+      }),
+    );
+    return line;
+  };
+  tabs.replaceChildren(row(state.tabs.filter((tab) => !tab.custom)), row(state.tabs.filter((tab) => tab.custom)));
+}
+
+// A tab's name; an unnamed custom tab shows its position instead ("Panel 7").
+function tabName(tab) {
+  return tab.label || `Panel ${state.tabs.indexOf(tab) + 1}`;
 }
 
 /// The icon of a key: its stored picture, a built-in symbol or its initials.
@@ -707,6 +735,9 @@ function renderBody() {
     body.replaceChildren(renderEditor());
     return;
   }
+  // Unsaved edits are dropped when leaving Config.
+  draft.key = null;
+  picking.on = false;
   const keys = document.createElement("div");
   keys.append(...Array.from({ length: slotsOf(currentTab) }, (_, slot) => keyElement(slot)));
   if (currentTab === "home") {
@@ -1114,7 +1145,10 @@ function listenToDrops() {
       return;
     }
     const { tab, slot } = place;
-    if (currentTab === "config") Object.assign(editing, { tab, slot });
+    if (currentTab === "config") {
+      Object.assign(editing, { tab, slot });
+      draft.key = null;
+    }
     if (url) {
       await run("assign_url", { tab, slot, url }, `Linked key ${slot + 1} to ${url}`);
     } else {
@@ -1132,26 +1166,48 @@ function listenToDrops() {
 }
 
 // ---------- Config panel ----------
+//
+// Laid out like the Stream Deck software: the panels on top, where the chosen
+// one is renamed; its keys as they sit on the pad on the left; and an
+// inspector for the chosen key on the right.
 
-const ACTION_TYPES = [
-  ["launch", "Launch an application"],
-  ["url", "Open a web address"],
-  ["volume_up", "Volume up"],
-  ["volume_down", "Volume down"],
-  ["mute", "Mute or unmute"],
+// The kinds of key the inspector offers, as tiles with an icon.
+const ACTION_TILES = [
+  ["launch", "App", '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9.5 8.5l6 3.5-6 3.5z"/>'],
+  ["url", "Website", '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.5 3.5 5.3 3.5 8.5s-1.1 6-3.5 8.5c-2.4-2.5-3.5-5.3-3.5-8.5s1.1-6 3.5-8.5z"/>'],
+  ["volume_up", "Volume +", BUILTIN_ICONS.volume_up],
+  ["volume_down", "Volume −", BUILTIN_ICONS.volume_down],
+  ["mute", "Mute", BUILTIN_ICONS.mute],
 ];
+
+// What was typed in the inspector and not saved yet, so a refresh of the
+// panel (a star, a lock) does not lose it. `key` is "<tab>/<slot>".
+const draft = { key: null, type: "launch", title: "", target: "" };
+// Ticking keys to clear many at once.
+const picking = { on: false, keys: new Set() };
+
+function el(tag, className, text) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== undefined) element.textContent = text;
+  return element;
+}
+
+function actionButton(label, className, action) {
+  const control = el("button", `btn ${className}`.trim(), label);
+  control.type = "button";
+  control.addEventListener("click", action);
+  return control;
+}
 
 // A labelled form control; `extras` sit on the label row, to its right.
 function field(labelText, control, ...extras) {
-  const wrapper = document.createElement("div");
-  wrapper.className = "field";
-  const label = document.createElement("label");
-  label.textContent = labelText;
-  control.id = `field-${labelText.toLowerCase().replace(/\s+/g, "-")}`;
+  const wrapper = el("div", "field");
+  const label = el("label", "", labelText);
+  control.id ||= `field-${labelText.toLowerCase().replace(/\s+/g, "-")}`;
   label.htmlFor = control.id;
   if (extras.length) {
-    const head = document.createElement("div");
-    head.className = "field-head";
+    const head = el("div", "field-head");
     head.append(label, ...extras);
     wrapper.append(head, control);
   } else {
@@ -1161,12 +1217,10 @@ function field(labelText, control, ...extras) {
 }
 
 function select(options, value) {
-  const control = document.createElement("select");
-  control.className = "control";
+  const control = el("select", "control");
   for (const [optionValue, text] of options) {
-    const option = document.createElement("option");
+    const option = el("option", "", text);
     option.value = optionValue;
-    option.textContent = text;
     control.append(option);
   }
   control.value = value;
@@ -1208,268 +1262,334 @@ function segmented(options, initial) {
 }
 
 function renderEditor() {
-  const editor = document.createElement("div");
-  editor.className = "editor";
-  editor.append(renderKeyEditor());
+  if (editing.view !== "favorites") editing.view = editing.tab;
+  const editor = el("div", "editor");
+  const work = el("div", "editor-work");
+  work.append(renderCanvas(), renderInspector());
+  editor.append(renderPanelBar(), work);
   return editor;
 }
 
-function renderKeyEditor() {
-  const panel = document.createElement("section");
-  panel.className = "panel";
-  const title = document.createElement("h2");
-  title.className = "panel-title";
-  title.textContent = "Key setup";
-  panel.append(title);
-
-  if (editing.view !== "favorites") editing.view = editing.tab;
-  const tabSelect = segmented(
-    state.tabs.filter((tab) => tab.id !== "config").map((tab) => [tab.id, tab.label]),
-    editing.view,
-  );
-  const targetInput = Object.assign(document.createElement("input"), { className: "control", type: "text", spellcheck: false });
-  const typeSelect = select(ACTION_TYPES, "launch");
-  const titleInput = Object.assign(document.createElement("input"), { className: "control", type: "text", spellcheck: false });
-  const picker = document.createElement("div");
-  picker.className = "slot-picker";
-  const hint = document.createElement("p");
-  hint.className = "field-hint";
-
-  // Shows the example and the address field that suit the chosen action,
-  // without touching what was already typed.
-  function applyType() {
-    const example = ACTION_EXAMPLES[typeSelect.value];
-    targetInput.disabled = !needsTarget(typeSelect.value);
-    targetInput.placeholder = example.target;
-    titleInput.placeholder = example.title;
-    hint.textContent = example.hint;
+// Shows another panel's keys in the editor.
+function choosePanel(id) {
+  picking.keys.clear();
+  editing.view = id;
+  if (id === "favorites") {
+    const first = state.favorites[0];
+    if (first) Object.assign(editing, { tab: first.tab, slot: first.slot });
+  } else {
+    editing.tab = id;
+    editing.slot = Math.min(editing.slot, slotsOf(id) - 1);
   }
+  draft.key = null;
+  render();
+}
 
-  // Loads the key chosen in the picker into the form.
-  function fillForm() {
-    const button = buttonAt(editing.tab, editing.slot);
-    titleInput.value = button?.title ?? "";
-    typeSelect.value = button?.action.type ?? "launch";
-    targetInput.value = button?.action.type === "url" ? button.action.url : button?.action.type === "launch" ? button.action.target : "";
-    applyType();
-    selectToggle.classList.toggle("is-on", selecting);
-    selectToggle.textContent = selecting ? "Done" : "Select";
-    deleteSelected.hidden = !selecting;
-    deleteSelected.disabled = selected.size === 0;
-    deleteSelected.textContent = `Clear (${selected.size})`;
-    selectAll.hidden = !selecting;
-    const refs =
-      editing.view === "favorites"
-        ? state.favorites
-        : Array.from({ length: slotsOf(editing.tab) }, (_, slot) => ({ tab: editing.tab, slot }));
-    if (refs.length === 0) {
-      const empty = document.createElement("p");
-      empty.className = "field-hint";
-      empty.textContent = "No favourites yet: click the star on a key to add it.";
-      picker.replaceChildren(empty);
-      return;
-    }
-    picker.replaceChildren(
-      ...refs.map(({ tab, slot }, position) => {
-        const choice = document.createElement("button");
-        choice.type = "button";
-        const used = buttonAt(tab, slot);
-        const id = `${tab}/${slot}`;
-        choice.dataset.slot = String(slot);
-        choice.dataset.tab = tab;
-        choice.className = `slot${used ? " is-set" : ""}${tab === editing.tab && slot === editing.slot ? " is-active" : ""}`;
-        // A small copy of the key: its picture, icon or initials, and its number.
-        const picture = state.backgrounds?.[id];
-        if (picture) choice.style.backgroundImage = `url("${picture}")`;
-        const number = editing.view === "favorites" ? position + 1 : slot + 1;
-        choice.innerHTML = `${used && !picture ? `<span class="slot-icon">${iconMarkup(tab, slot, used)}</span>` : ""}<span class="slot-number">${number}</span>`;
-        choice.title = used ? `${used.title}${editing.view === "favorites" ? ` (${labelOf(tab)})` : ""}` : "Empty";
-        if (selecting) {
-          // Check boxes: only used keys that may be cleared can be ticked.
-          const allowed = used && !isProtected(tab, slot);
-          const box = document.createElement("span");
-          box.className = `slot-check${selected.has(id) ? " is-checked" : ""}${allowed ? "" : " is-locked"}`;
-          box.innerHTML = allowed ? '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' : used ? `<svg viewBox="0 0 24 24">${TOOL_ICONS.locked}</svg>` : "";
-          choice.append(box);
-          choice.addEventListener("click", () => {
-            if (!allowed) return;
-            if (selected.has(id)) selected.delete(id);
-            else selected.add(id);
-            fillForm();
-          });
-          return choice;
-        }
-        choice.addEventListener("click", () => {
-          editing.tab = tab;
-          editing.slot = slot;
-          tabSelect.value = editing.view;
-          transfer.hidden = true;
-          fillForm();
-        });
-        return choice;
-      }),
-    );
-  }
-
-  // Multi-selection: a check box on every miniature to clear many keys at once.
-  let selecting = false;
-  const selected = new Set();
-  const keyBar = document.createElement("div");
-  keyBar.className = "key-bar";
-  const barButton = (label, action) => {
-    const control = document.createElement("button");
+// The panels, in the two rows of the tab bar, and the chosen one's name.
+function renderPanelBar() {
+  const bar = el("section", "panel panel-bar");
+  const chooser = el("div", "panel-chooser");
+  const chip = (tab) => {
+    const control = el("button", `panel-chip${tab.id === editing.view ? " is-active" : ""}${tab.label ? "" : " is-unnamed"}`, tabName(tab));
     control.type = "button";
-    control.className = "btn btn-small";
-    control.textContent = label;
-    control.addEventListener("click", action);
+    control.addEventListener("click", () => choosePanel(tab.id));
     return control;
   };
-  const selectToggle = barButton("Select", () => {
-    selecting = !selecting;
-    selected.clear();
-    fillForm();
+  for (const list of [state.tabs.filter((tab) => !tab.custom && tab.id !== "config"), state.tabs.filter((tab) => tab.custom)]) {
+    const row = el("div", "panel-chips");
+    row.append(...list.map(chip));
+    chooser.append(row);
+  }
+
+  const tab = state.tabs.find((item) => item.id === editing.view);
+  const name = el("input", "control");
+  Object.assign(name, {
+    id: "tab-name",
+    type: "text",
+    spellcheck: false,
+    maxLength: 16,
+    value: tab?.label ?? "",
+    placeholder: tab ? tab.default_label || tabName(tab) : "",
   });
-  const selectAll = barButton("All", () => {
-    for (const slot of picker.querySelectorAll(".slot")) {
-      const { tab } = slot.dataset;
-      const index = Number(slot.dataset.slot);
-      if (buttonAt(tab, index) && !isProtected(tab, index)) selected.add(`${tab}/${index}`);
+  name.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") name.blur();
+    if (event.key === "Escape") {
+      name.value = tab?.label ?? "";
+      name.blur();
     }
-    fillForm();
   });
-  const deleteSelected = barButton("Clear selected", async () => {
-    const keys = [...selected].map((id) => {
-      const [tab, slot] = id.split("/");
-      return { tab, slot: Number(slot) };
+  // Saved when the field is left or Enter is pressed.
+  name.addEventListener("change", () => {
+    const value = name.value.trim();
+    if (!tab || value === tab.label) return;
+    run("rename_tab", { tab: tab.id, name: value }, value ? `Tab renamed to "${value}"` : "Tab name reset");
+  });
+  const naming = el("div", "panel-naming");
+  naming.append(field("Tab name", name), el("p", "field-hint", "Shown on the tab. Leave it empty for the default name."));
+  bar.append(chooser, naming);
+  return bar;
+}
+
+// The chosen panel's keys, laid out like on the pad.
+function renderCanvas() {
+  const section = el("section", "panel canvas");
+  const head = el("div", "canvas-head");
+  head.append(el("h2", "panel-title", editing.view === "favorites" ? "Starred keys" : labelOf(editing.view)));
+
+  const tools = el("div", "canvas-tools");
+  tools.append(
+    actionButton(picking.on ? "Done" : "Select", `btn-small${picking.on ? " is-on" : ""}`, () => {
+      picking.on = !picking.on;
+      picking.keys.clear();
+      render();
+    }),
+  );
+  const refs =
+    editing.view === "favorites" ? state.favorites : Array.from({ length: slotsOf(editing.tab) }, (_, slot) => ({ tab: editing.tab, slot }));
+  if (picking.on) {
+    const all = actionButton("All", "btn-small", () => {
+      for (const { tab, slot } of refs) if (buttonAt(tab, slot) && !isProtected(tab, slot)) picking.keys.add(`${tab}/${slot}`);
+      render();
     });
-    try {
-      const result = await invoke("clear_buttons", { keys });
-      Object.assign(state, result.state);
-      selected.clear();
-      selecting = false;
+    const clear = actionButton(`Clear (${picking.keys.size})`, "btn-small btn-danger", async () => {
+      const keys = [...picking.keys].map((id) => {
+        const [tab, slot] = id.split("/");
+        return { tab, slot: Number(slot) };
+      });
+      try {
+        const result = await invoke("clear_buttons", { keys });
+        Object.assign(state, result.state);
+        picking.keys.clear();
+        picking.on = false;
+        draft.key = null;
+        render();
+        show(`Cleared ${result.cleared} key${result.cleared === 1 ? "" : "s"}`);
+      } catch (error) {
+        show(String(error), true);
+      }
+    });
+    clear.disabled = picking.keys.size === 0;
+    tools.append(all, clear);
+  }
+  head.append(tools);
+
+  const grid = el("div", `canvas-grid${editing.view === "home" ? " is-home" : ""}`);
+  if (refs.length === 0) grid.append(el("p", "field-hint", "No favourites yet: click the star on a key to add it."));
+  refs.forEach(({ tab, slot }, position) => grid.append(canvasKey(tab, slot, position)));
+
+  const foot = el("div", "canvas-foot");
+  foot.append(
+    el("p", "field-hint", picking.on ? "Tick the keys to clear." : "Click a key to edit it. Drop a shortcut, file or web link on a key to program it."),
+    actionButton("Settings folder", "btn-small btn-link", () => run("open_config_folder")),
+  );
+  section.append(head, grid, foot);
+  return section;
+}
+
+// A miniature key: its picture, icon or initials, and its number.
+function canvasKey(tab, slot, position) {
+  const used = buttonAt(tab, slot);
+  const id = `${tab}/${slot}`;
+  const choice = el("button", `slot${used ? " is-set" : ""}${tab === editing.tab && slot === editing.slot ? " is-active" : ""}`);
+  choice.type = "button";
+  choice.dataset.tab = tab;
+  choice.dataset.slot = String(slot);
+  const picture = state.backgrounds?.[id];
+  if (picture) choice.style.backgroundImage = `url("${picture}")`;
+  const number = editing.view === "favorites" ? position + 1 : slot + 1;
+  const icon = used && (!picture || used.icon) ? `<span class="slot-icon">${iconMarkup(tab, slot, used)}</span>` : "";
+  choice.innerHTML = `${icon}<span class="slot-number">${number}</span>`;
+  choice.title = used ? `${used.title}${editing.view === "favorites" ? ` (${labelOf(tab)})` : ""}` : `Empty key ${number}`;
+  if (picking.on) {
+    // Only used keys that may be cleared can be ticked.
+    const allowed = used && !isProtected(tab, slot);
+    const box = el("span", `slot-check${picking.keys.has(id) ? " is-checked" : ""}${allowed ? "" : " is-locked"}`);
+    box.innerHTML = allowed ? '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' : used ? `<svg viewBox="0 0 24 24">${TOOL_ICONS.locked}</svg>` : "";
+    choice.append(box);
+    choice.addEventListener("click", () => {
+      if (!allowed) return;
+      if (picking.keys.has(id)) picking.keys.delete(id);
+      else picking.keys.add(id);
       render();
-      show(`Cleared ${result.cleared} key${result.cleared === 1 ? "" : "s"}`);
-    } catch (error) {
-      show(String(error), true);
-    }
+    });
+    return choice;
+  }
+  choice.addEventListener("click", () => {
+    Object.assign(editing, { tab, slot });
+    draft.key = null;
+    render();
   });
-  deleteSelected.classList.add("btn-danger");
-  keyBar.append(selectToggle, selectAll, deleteSelected);
+  return choice;
+}
 
-  // Choosing another panel while a used key is selected offers to move or copy
-  // that key there; with an empty key it simply switches panels.
-  const transfer = document.createElement("div");
-  transfer.className = "transfer";
-  transfer.hidden = true;
-
-  function switchPanel(tab, slot) {
-    selected.clear();
-    editing.view = tab;
-    if (tab === "favorites") {
-      const first = state.favorites[0];
-      if (first) Object.assign(editing, { tab: first.tab, slot: first.slot });
-    } else {
-      editing.tab = tab;
-      editing.slot = Math.min(slot, slotsOf(tab) - 1);
-    }
-    tabSelect.value = tab;
-    transfer.hidden = true;
-    fillForm();
+// Everything about the chosen key: what it does, its title and address, its
+// star and lock, and where else it can go.
+function renderInspector() {
+  const section = el("section", "panel inspector");
+  if (editing.view === "favorites" && state.favorites.length === 0) {
+    section.append(el("h2", "panel-title", "Key"), el("p", "field-hint", "Star a key on any panel to edit it from here."));
+    return section;
+  }
+  const { tab, slot } = editing;
+  const id = `${tab}/${slot}`;
+  const button = buttonAt(tab, slot);
+  if (draft.key !== id) {
+    Object.assign(draft, {
+      key: id,
+      type: button?.action.type ?? "launch",
+      title: button?.title ?? "",
+      target: (button && reference(button.action)) ?? "",
+    });
   }
 
-  async function sendKey(to, keep) {
-    try {
-      const result = await invoke("transfer_button", { tab: editing.tab, slot: editing.slot, to, keep });
-      Object.assign(state, result.state);
-      const title = buttonAt(to, result.slot)?.title;
-      editing.tab = to;
-      editing.view = to;
-      editing.slot = result.slot;
-      render();
-      show(`${keep ? "Copied" : "Moved"} "${title}" to ${labelOf(to)}, key ${result.slot + 1}`);
-    } catch (error) {
-      show(String(error), true);
-      tabSelect.value = editing.view;
-      transfer.hidden = true;
-    }
-  }
-
-  tabSelect.addEventListener("change", () => {
-    const to = tabSelect.value;
-    const key = buttonAt(editing.tab, editing.slot);
-    if (!key || to === editing.tab || to === "favorites" || editing.view === "favorites") {
-      switchPanel(to, editing.slot);
-      return;
-    }
-    const text = document.createElement("span");
-    text.textContent = `"${key.title}" → ${labelOf(to)}`;
-    const button = (label, primary, action) => {
-      const control = document.createElement("button");
+  // Header: the key as it looks, its name and place, star and padlock.
+  const head = el("div", "inspector-head");
+  const preview = el("div", `inspector-preview slot${button ? " is-set" : ""}`);
+  const picture = state.backgrounds?.[id];
+  if (picture) preview.style.backgroundImage = `url("${picture}")`;
+  if (!button) preview.innerHTML = '<span class="slot-icon"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span>';
+  else if (!picture || button.icon) preview.innerHTML = `<span class="slot-icon">${iconMarkup(tab, slot, button)}</span>`;
+  const heading = el("div", "inspector-heading");
+  heading.append(el("strong", "", button?.title || "Empty key"), el("span", "", `${labelOf(tab)} · key ${slot + 1}`));
+  head.append(preview, heading);
+  if (button) {
+    const favorite = Boolean(button.favorite);
+    const locked = Boolean(button.locked);
+    const flags = (nextFavorite, nextLocked, message) => run("set_flags", { tab, slot, favorite: nextFavorite, locked: nextLocked }, message);
+    const toggle = (icon, on, label, action) => {
+      const control = el("button", `icon-toggle${on ? " is-on" : ""}`);
       control.type = "button";
-      control.className = `btn${primary ? " btn-primary" : ""}`;
-      control.textContent = label;
+      control.title = label;
+      control.setAttribute("aria-label", label);
+      control.setAttribute("aria-pressed", String(on));
+      control.innerHTML = `<svg viewBox="0 0 24 24">${TOOL_ICONS[icon]}</svg>`;
       control.addEventListener("click", action);
       return control;
     };
-    transfer.replaceChildren(
-      text,
-      button("Move", true, () => sendKey(to, false)),
-      button("Copy", false, () => sendKey(to, true)),
-      button("Just open", false, () => switchPanel(to, 0)),
+    head.append(
+      toggle("favorite", favorite, favorite ? "Remove from Favorites" : "Add to Favorites", () =>
+        flags(!favorite, locked, favorite ? "Removed from Favorites" : "Added to Favorites"),
+      ),
+      toggle(locked ? "locked" : "unlocked", locked, locked ? "Unlock: allow clearing" : "Lock: prevent clearing", () =>
+        flags(favorite, !locked, locked ? "Unlocked" : "Locked"),
+      ),
     );
-    transfer.hidden = false;
-  });
-  typeSelect.addEventListener("change", () => {
-    if (!needsTarget(typeSelect.value)) targetInput.value = "";
-    applyType();
-  });
-  fillForm();
+  }
 
-  const save = document.createElement("button");
-  save.type = "button";
-  save.className = "btn btn-primary";
-  save.textContent = "Save key";
-  save.addEventListener("click", async () => {
-    const type = typeSelect.value;
-    const action = { type };
-    if (type === "launch") action.target = targetInput.value.trim();
-    if (type === "url") action.url = targetInput.value.trim();
-    if (needsTarget(type) && !targetInput.value.trim()) {
-      show(type === "url" ? "Type a web address, for example clarin.com" : "Type the application to open", true);
+  // What the key does.
+  const tiles = el("div", "action-tiles");
+  tiles.setAttribute("role", "radiogroup");
+  tiles.setAttribute("aria-label", "What the key does");
+  for (const [type, label, icon] of ACTION_TILES) {
+    const tile = el("button", `action-tile${draft.type === type ? " is-active" : ""}`);
+    tile.type = "button";
+    tile.setAttribute("role", "radio");
+    tile.setAttribute("aria-checked", String(draft.type === type));
+    tile.innerHTML = `<svg viewBox="0 0 24 24">${icon}</svg><span>${label}</span>`;
+    tile.addEventListener("click", () => {
+      if (draft.type === type) return;
+      draft.type = type;
+      if (!needsTarget(type)) draft.target = "";
+      render();
+    });
+    tiles.append(tile);
+  }
+
+  const example = ACTION_EXAMPLES[draft.type] ?? ACTION_EXAMPLES.launch;
+  const input = (value, placeholder, store) => {
+    const control = el("input", "control");
+    Object.assign(control, { type: "text", spellcheck: false, value, placeholder });
+    control.addEventListener("input", () => store(control.value));
+    control.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") saveKey();
+    });
+    return control;
+  };
+  const title = input(draft.title, example.title, (value) => (draft.title = value));
+  title.id = "key-title";
+  const fields = el("div", "inspector-fields");
+  fields.append(field("Title", title));
+  if (needsTarget(draft.type)) {
+    const target = input(draft.target, example.target, (value) => (draft.target = value));
+    target.id = "key-target";
+    const extras = [];
+    if (button && reference(button.action)) {
+      const copy = el("button", "link-button", "Copy");
+      copy.type = "button";
+      copy.title = "Copy the saved path or address";
+      copy.addEventListener("click", () => run("copy_text", { text: reference(button.action) }, "Copied"));
+      extras.push(copy);
+    }
+    fields.append(field(draft.type === "url" ? "Web address" : "Application, file or folder", target, ...extras));
+  }
+  fields.append(el("p", "field-hint", example.hint));
+
+  async function saveKey() {
+    const action = { type: draft.type };
+    const value = draft.target.trim();
+    if (needsTarget(draft.type) && !value) {
+      show(draft.type === "url" ? "Type a web address, for example clarin.com" : "Type the application to open", true);
       return;
     }
+    if (draft.type === "launch") action.target = value;
+    if (draft.type === "url") action.url = value;
     // The core fills in a missing title, https:// and the application icon.
-    const result = await run("set_button", {
-      button: { tab: editing.tab, slot: editing.slot, title: titleInput.value.trim(), icon: null, action },
-    });
-    if (result) show(`Saved "${buttonAt(editing.tab, editing.slot)?.title}" on key ${editing.slot + 1}`);
+    const result = await run("set_button", { button: { tab, slot, title: draft.title.trim(), icon: null, action } });
+    if (result) {
+      draft.key = null;
+      render();
+      show(`Saved "${buttonAt(tab, slot)?.title}" on key ${slot + 1}`);
+    }
+  }
+
+  const actions = el("div", "actions");
+  const save = actionButton(button ? "Save" : "Create key", "btn-primary", saveKey);
+  const test = actionButton("Test", "", () => run("press_button", { tab, slot }));
+  test.disabled = !button;
+  test.title = button ? "Run the saved key" : "Save the key first";
+  const clear = actionButton("Clear", "btn-danger", async () => {
+    draft.key = null;
+    await run("clear_button", { tab, slot }, "Key cleared");
   });
+  clear.disabled = !button || isProtected(tab, slot);
+  if (button && isProtected(tab, slot)) clear.title = button.locked ? "Unlock the key to clear it" : "The audio keys always stay";
+  actions.append(save, test, clear);
 
-  const clear = document.createElement("button");
-  clear.type = "button";
-  clear.className = "btn";
-  clear.textContent = "Clear key";
-  clear.addEventListener("click", async () => {
-    await run("clear_button", { tab: editing.tab, slot: editing.slot }, "Key cleared");
-    fillForm();
-  });
+  section.append(head, tiles, fields, actions);
 
-  const actions = document.createElement("div");
-  actions.className = "actions";
-  actions.append(save, clear);
-  const row = document.createElement("div");
-  row.className = "row";
-  row.classList.add("panel-row");
-  row.append(field("Panel", tabSelect), field("Action", typeSelect));
-  const folder = document.createElement("button");
-  folder.type = "button";
-  folder.className = "btn";
-  folder.textContent = "Open settings folder";
-  folder.addEventListener("click", () => run("open_config_folder"));
-  actions.append(folder);
+  // Moving or copying the key to another panel.
+  if (button) {
+    const panels = state.tabs.filter((item) => !["favorites", "config", tab].includes(item.id));
+    const where = select(
+      panels.map((item) => [item.id, tabName(item)]),
+      panels[0]?.id,
+    );
+    where.id = "send-to";
+    where.setAttribute("aria-label", "Panel to send the key to");
+    const send = el("div", "send-row");
+    send.append(
+      el("span", "send-label", "Send to"),
+      where,
+      actionButton("Move", "btn-small", () => sendKey(where.value, false)),
+      actionButton("Copy", "btn-small", () => sendKey(where.value, true)),
+    );
+    section.append(send);
+  }
+  return section;
+}
 
-  panel.append(row, transfer, field("Key", picker, keyBar), field("Title", titleInput), field("Application or address", targetInput), hint, actions);
-  return panel;
+// Moves or copies the key being edited to the first free key of another panel.
+async function sendKey(to, keep) {
+  try {
+    const result = await invoke("transfer_button", { tab: editing.tab, slot: editing.slot, to, keep });
+    Object.assign(state, result.state);
+    Object.assign(editing, { tab: to, view: to, slot: result.slot });
+    draft.key = null;
+    render();
+    show(`${keep ? "Copied" : "Moved"} "${buttonAt(to, result.slot)?.title}" to ${labelOf(to)}, key ${result.slot + 1}`);
+  } catch (error) {
+    show(String(error), true);
+  }
 }
 
 // An example for every kind of key, shown as placeholders and a hint line.
@@ -1493,7 +1613,8 @@ const ACTION_EXAMPLES = {
 };
 
 function labelOf(tabId) {
-  return state.tabs.find((tab) => tab.id === tabId)?.label ?? tabId;
+  const tab = state.tabs.find((item) => item.id === tabId);
+  return tab ? tabName(tab) : tabId;
 }
 
 function needsTarget(type) {
