@@ -1772,6 +1772,53 @@ async function start() {
 
 start().catch((error) => show(String(error), true));
 
+// Hover labels. The system tooltip of a `title` seldom shows in this frameless
+// window, so every control with a title shows it in a label of its own. The
+// title moves to `data-tip`, so the system one does not show as well; code that
+// sets a new title later is picked up on the next hover.
+const tip = document.getElementById("tip");
+let tipFor = null;
+let tipTimer = 0;
+function hideTip() {
+  clearTimeout(tipTimer);
+  tipFor = null;
+  tip.classList.remove("is-shown");
+}
+function placeTip(element) {
+  const gap = 6;
+  const box = element.getBoundingClientRect();
+  const size = tip.getBoundingClientRect();
+  const left = Math.min(Math.max(box.left + box.width / 2 - size.width / 2, gap), window.innerWidth - size.width - gap);
+  const below = box.bottom + gap;
+  const top = below + size.height > window.innerHeight - gap ? box.top - size.height - gap : below;
+  tip.style.left = `${left}px`;
+  tip.style.top = `${Math.max(top, gap)}px`;
+}
+document.addEventListener("pointerover", (event) => {
+  const element = event.target.closest?.("[title], [data-tip]");
+  if (element === tipFor) return;
+  hideTip();
+  if (!element || event.buttons) return;
+  if (element.title) {
+    element.dataset.tip = element.title;
+    element.removeAttribute("title");
+  }
+  const text = element.dataset.tip;
+  if (!text) return;
+  tipFor = element;
+  tipTimer = setTimeout(() => {
+    if (tipFor !== element || !element.isConnected) return;
+    tip.textContent = text;
+    placeTip(element);
+    tip.classList.add("is-shown");
+  }, 350);
+});
+document.addEventListener("pointerout", (event) => {
+  if (tipFor && !tipFor.contains(event.relatedTarget)) hideTip();
+});
+for (const type of ["pointerdown", "wheel", "keydown"]) document.addEventListener(type, hideTip, true);
+window.addEventListener("blur", hideTip);
+
 // A double click on the title strip would maximize the fixed-size panel; only dragging is wanted.
 for (const type of ["mousedown", "mouseup"]) {
   document.querySelector(".brand").addEventListener(type, (event) => {
