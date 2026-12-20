@@ -17,7 +17,7 @@ Branch: main (the owner's repo and the Mac sync from main). Runner: `cargo test 
 | T1 | S1, S2 | inline | done | RED: missing is_custom_tab/rename_tab/tab_label; GREEN 107 tests (config + lib tab tests, flags kept on edit) |
 | T2 | S1 | inline | done | browser preview 780x860: two rows, Home still fits |
 | T3 | S2, S3 | inline | done | browser preview: rename "Panel 7" → "Trabajo" updates the bar; create key on empty slot; Select + Clear (1); light theme |
-| T4 | S4 | inline | in progress | v2026.1220.0823 |
+| T4 | S4 | inline | done | 72f3186, 902f171 (v2026.1220.0823); Windows 107 tests + release build running; Mac 100 tests + signed bundle running |
 
 - T1: core: six custom tabs, `tab_names` in config, `rename_tab` command, validation, tests.
 - T2: UI: two-row tab bar.
@@ -29,4 +29,5 @@ Branch: main (the owner's repo and the Mac sync from main). Runner: `cargo test 
 - L1 (2026-12-20, owner): "otra linea mas de tab sin nombre 6 tab mas en config se pueden editar los nombre de cada tab 2) mejoremos como manejarnos en config a esto me refireo para mejorar estan medio complicado de entender y debe sesencillos sus funcionalidade editar pesta tab editar titulo delkey elegido la urrl o path del comandomejora su ui/ux principalmente con todas la funcionalidade de esta pestaña eligienod lo mas pro de la comunidad en este tipo de config" (screenshots: current tab bar; current Key setup panel).
 - L3: found while building T3: saving a key from Config dropped its star and lock (the editor sends no flags). Fixed in `edit_key`, pinned by `editing_a_key_keeps_its_star_and_lock`.
 - L4: drag-to-reorder stays on the panels themselves; Config's canvas only selects, ticks and takes drops.
+- L5: outside this feature, while checking the Mac: the enhancer did not resume ("choose the output the enhanced sound should play on") because macOS renumbered its devices; fixed in 1cae46e (output found by name), Mac shows two audio IO threads after restart.
 - L2: no questionnaires (owner, earlier): design decisions are taken here and reported. Window stays 780x860; the tab rows get shorter so Home keeps its room.
