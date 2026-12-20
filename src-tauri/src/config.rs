@@ -44,8 +44,18 @@ pub const HOME_SLOTS: usize = 6;
 /// The first keys of Home are the audio keys, which can never be cleared.
 pub const HOME_AUDIO_KEYS: usize = 3;
 
-/// Keys on every other tab: a grid of four columns by four rows.
-pub const GRID_SLOTS: usize = 16;
+/// Columns of the key grid on every other tab.
+pub const GRID_COLUMNS: usize = 5;
+
+/// Keys on every other tab: a grid of five columns by five rows.
+pub const GRID_SLOTS: usize = GRID_COLUMNS * GRID_COLUMNS;
+
+/// Version of the configuration file. Version 1 laid the key tabs out on four
+/// columns; version 2 uses five.
+pub const SCHEMA: u32 = 2;
+
+/// Columns of the key grid in configuration version 1.
+const SCHEMA_1_COLUMNS: usize = 4;
 
 /// Number of keys the given tab holds.
 pub fn slots_for(tab: &str) -> usize {
@@ -130,7 +140,7 @@ impl std::error::Error for ConfigError {}
 impl Config {
     pub fn new() -> Self {
         Config {
-            schema: 1,
+            schema: SCHEMA,
             theme: Theme::Dark,
             buttons: Vec::new(),
             enhancer: Default::default(),
@@ -197,8 +207,21 @@ impl Config {
         let mut config: Config = toml::from_str(&raw).map_err(|e| ConfigError::Parse(e.to_string()))?;
         // An earlier build let Favorites be renamed; it keeps its name now.
         config.tab_names.remove(FAVORITES_TAB);
+        config.upgrade();
         config.validate()?;
         Ok(config)
+    }
+
+    /// Brings a configuration written by an earlier build up to `SCHEMA`. The
+    /// four-column grid became five columns: every key keeps its row and column.
+    fn upgrade(&mut self) {
+        if self.schema == 1 {
+            for button in self.buttons.iter_mut().filter(|b| b.tab != "home") {
+                let (row, column) = (button.slot / SCHEMA_1_COLUMNS, button.slot % SCHEMA_1_COLUMNS);
+                button.slot = row * GRID_COLUMNS + column;
+            }
+            self.schema = 2;
+        }
     }
 
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
@@ -327,9 +350,9 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
-        if self.schema != 1 {
+        if self.schema != SCHEMA {
             return Err(ConfigError::Invalid(format!(
-                "unsupported schema {} (expected 1)",
+                "unsupported schema {} (expected {SCHEMA})",
                 self.schema
             )));
         }
@@ -521,14 +544,14 @@ mod tests {
     }
 
     #[test]
-    fn home_has_six_keys_and_every_other_tab_a_four_by_four_grid() {
+    fn home_has_six_keys_and_every_other_tab_a_five_by_five_grid() {
         assert_eq!(slots_for("home"), 6);
-        assert_eq!(slots_for("internet"), 16);
-        assert_eq!(slots_for("system"), 16);
+        assert_eq!(slots_for("internet"), 25);
+        assert_eq!(slots_for("system"), 25);
         let mut config = Config::default_config();
-        assert!(config.set_button(button("internet", 15, Action::Mute)).is_ok());
-        assert!(config.set_button(button("system", 15, Action::Mute)).is_ok());
-        assert!(config.set_button(button("internet", 16, Action::Mute)).is_err());
+        assert!(config.set_button(button("internet", 24, Action::Mute)).is_ok());
+        assert!(config.set_button(button("system", 24, Action::Mute)).is_ok());
+        assert!(config.set_button(button("internet", 25, Action::Mute)).is_err());
         assert!(config.set_button(button("home", 5, Action::Mute)).is_ok());
         assert!(config.set_button(button("home", 6, Action::Mute)).is_err());
     }
@@ -539,8 +562,8 @@ mod tests {
         assert_eq!(custom, ["custom1", "custom2", "custom3", "custom4", "custom5", "custom6"]);
         assert_eq!(TABS.iter().position(|(id, _)| *id == "custom1"), Some(5), "after the built-in tabs");
         let mut config = Config::default_config();
-        assert!(config.set_button(button("custom6", 15, Action::Mute)).is_ok());
-        assert!(config.set_button(button("custom6", 16, Action::Mute)).is_err());
+        assert!(config.set_button(button("custom6", 24, Action::Mute)).is_ok());
+        assert!(config.set_button(button("custom6", 25, Action::Mute)).is_err());
         // Unnamed custom tabs have no label; built-in tabs keep theirs.
         assert_eq!(config.tab_label("custom1"), "");
         assert_eq!(config.tab_label("internet"), "Internet");
@@ -577,7 +600,7 @@ mod tests {
         let config = Config::default_config();
         let raw = toml::to_string_pretty(&config).unwrap();
         assert!(!raw.contains("tab_names"));
-        let loaded: Config = toml::from_str("schema = 1\n").unwrap();
+        let loaded: Config = toml::from_str("schema = 2\n").unwrap();
         assert!(loaded.validate().is_ok());
         assert!(toml::from_str::<Config>("schema = 1\n[tab_names]\nnowhere = \"X\"\n").unwrap().validate().is_err());
     }
@@ -591,6 +614,28 @@ mod tests {
         let config = Config::load(&path).expect("the config still loads");
         assert_eq!(config.tab_label(FAVORITES_TAB), "Favorites");
         assert_eq!(config.tab_label("custom1"), "Work");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn keys_saved_on_the_four_column_grid_keep_their_row_and_column() {
+        let dir = std::env::temp_dir().join(format!("macropad-five-columns-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let key = |tab: &str, slot: usize| format!("[[buttons]]\ntab = \"{tab}\"\nslot = {slot}\ntitle = \"{tab} {slot}\"\n[buttons.action]\ntype = \"mute\"\n");
+        let old = format!("schema = 1\n{}{}{}{}", key("internet", 3), key("internet", 5), key("custom2", 15), key("home", 4));
+        std::fs::write(&path, old).unwrap();
+        let config = Config::load(&path).expect("an earlier config still loads");
+        assert_eq!(config.schema, SCHEMA);
+        // Row 0 column 3, row 1 column 1 and row 3 column 3 on five columns.
+        assert_eq!(config.button("internet", 3).unwrap().title, "internet 3");
+        assert_eq!(config.button("internet", 6).unwrap().title, "internet 5");
+        assert_eq!(config.button("custom2", 18).unwrap().title, "custom2 15");
+        // Home keeps its own three by two layout.
+        assert_eq!(config.button("home", 4).unwrap().title, "home 4");
+        // Saved and loaded again, nothing moves a second time.
+        config.save(&path).unwrap();
+        assert_eq!(Config::load(&path).unwrap(), config);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -659,7 +704,7 @@ mod tests {
     fn invalid_moves_are_rejected_without_changes() {
         let mut config = three_browsers();
         let before = config.clone();
-        assert!(config.move_button("internet", 0, 16).is_err());
+        assert!(config.move_button("internet", 0, GRID_SLOTS).is_err());
         assert!(config.move_button("internet", 9, 0).is_err());
         assert!(config.move_button("nope", 0, 1).is_err());
         assert_eq!(config, before);
@@ -741,7 +786,7 @@ mod tests {
 
     #[test]
     fn unknown_schema_is_rejected() {
-        let raw = "schema = 2\n";
+        let raw = "schema = 3\n";
         let result = toml::from_str::<Config>(raw).unwrap().validate();
         assert!(result.is_err());
     }

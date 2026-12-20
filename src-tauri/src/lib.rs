@@ -554,7 +554,7 @@ mod tests {
         let tabs = tab_list(&config);
         let ids: Vec<&str> = tabs.iter().map(|t| t.id).collect();
         assert_eq!(ids, ["home", "favorites", "internet", "system", "macros", "config", "custom1", "custom2", "custom3", "custom4", "custom5", "custom6"]);
-        assert!(tabs[..6].iter().all(|t| !t.custom) && tabs[6..].iter().all(|t| t.custom && t.slots == 16));
+        assert!(tabs[..6].iter().all(|t| !t.custom) && tabs[6..].iter().all(|t| t.custom && t.slots == 25));
         assert_eq!((tabs[3].label.as_str(), tabs[3].default_label), ("Tools", "System"));
         assert_eq!((tabs[7].label.as_str(), tabs[6].label.as_str()), ("Work", ""));
     }

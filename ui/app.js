@@ -13,12 +13,12 @@ function createPreviewBridge() {
     version: "preview",
     tabs: [
       ["home", "Home", 6],
-      ["favorites", "Favorites", 16],
-      ["internet", "Internet", 16],
-      ["system", "System", 16],
-      ["macros", "Macros", 16],
-      ["config", "Config", 16],
-      ...[1, 2, 3, 4, 5, 6].map((n) => [`custom${n}`, "", 16]),
+      ["favorites", "Favorites", 25],
+      ["internet", "Internet", 25],
+      ["system", "System", 25],
+      ["macros", "Macros", 25],
+      ["config", "Config", 25],
+      ...[1, 2, 3, 4, 5, 6].map((n) => [`custom${n}`, "", 25]),
     ].map(([id, label, slots]) => ({ id, label, default_label: label, custom: id.startsWith("custom"), slots })),
     theme: "dark",
     enhancer: {

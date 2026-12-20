@@ -394,11 +394,11 @@ body {
   gap: 14px;
 }
 
-/* Key tabs: a 4 x 4 grid of smaller keys that fills the whole body. */
+/* Key tabs: a 5 x 5 grid of smaller keys that fills the whole body. */
 .keys.grid {
-  grid-template-columns: repeat(4, 1fr);
-  grid-template-rows: repeat(4, 1fr);
-  gap: 10px;
+  grid-template-columns: repeat(5, 1fr);
+  grid-template-rows: repeat(5, 1fr);
+  gap: 8px;
 }
 
 .keys.grid .socket {
@@ -2046,10 +2046,10 @@ body {
   flex: none;
 }
 
-/* The keys as they sit on the pad: four by four, or three by two on Home. */
+/* The keys as they sit on the pad: five by five, or three by two on Home. */
 .canvas-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 7px;
 }
 
@@ -2408,7 +2408,7 @@ body {
 }
 
 .canvas-grid {
-  gap: 14px;
+  gap: 10px;
   grid-auto-rows: auto;
   align-content: space-evenly;
 }
