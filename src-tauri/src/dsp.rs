@@ -50,9 +50,12 @@ pub const PRESETS: [Preset; 18] = [
     preset_of("techno", 5.0, [8.0, 5.6, 0.0, -5.6, -4.8, 0.0, 8.0, 9.6, 9.6, 8.8]),
 ];
 
-/// The curve a new installation starts with. Soft lifts the presence and the
-/// highs, the range hearing loses first with age, so voices sound clearer.
-pub const DEFAULT_PRESET: &str = "soft";
+/// The curve every start of the app brings back: Party lifts the bass and the
+/// highs and leaves the voices as they are.
+pub const DEFAULT_PRESET: &str = "party";
+
+/// The boost every start of the app brings back: 300 %.
+pub const DEFAULT_BOOST: f32 = 3.0;
 
 /// Presets of earlier builds, which had three bands, and the curve that replaces them.
 const RENAMED: [(&str, &str); 3] = [("classic", "classical"), ("bass", "fullbass"), ("treble", "fulltreble")];
@@ -86,11 +89,17 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { enabled: false, output: String::new(), output_name: String::new(), boost: 1.0, preset: DEFAULT_PRESET.to_string(), balance: 0 }
+        Settings { enabled: false, output: String::new(), output_name: String::new(), boost: DEFAULT_BOOST, preset: DEFAULT_PRESET.to_string(), balance: 0 }
     }
 }
 
 impl Settings {
+    /// The settings a new start of the app uses: the default boost and curve
+    /// and the balance in the middle. The switch and the output are kept.
+    pub fn at_start(self) -> Self {
+        Settings { boost: DEFAULT_BOOST, preset: DEFAULT_PRESET.to_string(), balance: 0, ..self }
+    }
+
     /// The equaliser curve of the chosen preset.
     pub fn curve(&self) -> &'static Preset {
         preset(&self.preset)
@@ -384,12 +393,21 @@ mod tests {
     }
 
     #[test]
-    fn the_default_curve_brings_back_the_highs_that_fade_with_age() {
+    fn soft_brings_back_the_highs_that_fade_with_age() {
         // Hearing past 60 loses the high frequencies first, where the
-        // consonants live, so the default lifts 3 kHz and up over the mids.
-        assert_eq!(Settings::default().preset, "soft");
+        // consonants live; Soft lifts 3 kHz and up over the mids.
         assert!(response_db("soft", 6_000.0) - response_db("soft", 600.0) > 8.0);
         assert!(response_db("soft", 3_000.0) > response_db("soft", 600.0));
+    }
+
+    #[test]
+    fn every_start_brings_back_party_at_three_hundred_percent() {
+        assert_eq!((Settings::default().boost, Settings::default().preset.as_str()), (3.0, "party"));
+        let chosen = Settings { enabled: true, output: "tv".into(), output_name: "TV".into(), boost: 1.5, preset: "rock".into(), balance: 4 };
+        let started = chosen.at_start();
+        assert_eq!((started.boost, started.preset.as_str(), started.balance), (3.0, "party", 0));
+        // The switch and the output stay as the owner left them.
+        assert_eq!((started.enabled, started.output.as_str(), started.output_name.as_str()), (true, "tv", "TV"));
     }
 
     #[test]
@@ -415,7 +433,7 @@ mod tests {
     fn settings_are_kept_within_the_offered_values() {
         let odd = Settings { enabled: true, output: "tv".into(), output_name: String::new(), boost: 4.2, preset: "disco".into(), balance: 9 }.normalized();
         assert_eq!((odd.boost, odd.preset.as_str(), odd.balance), (5.0, "flat", 5));
-        assert_eq!(Settings::default().curve().name, "soft");
+        assert_eq!(Settings::default().curve().name, "party");
         assert_eq!(settings(1.0, "rock", 0).curve().name, "rock");
     }
 }

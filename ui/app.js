@@ -22,7 +22,7 @@ function createPreviewBridge() {
     ].map(([id, label, slots]) => ({ id, label, default_label: label, custom: id.startsWith("custom"), slots })),
     theme: "dark",
     enhancer: {
-      settings: { enabled: false, output: "", boost: 1, preset: "soft", balance: 0 },
+      settings: { enabled: false, output: "", boost: 3, preset: "party", balance: 0 },
       available: true,
       presets: ["flat", "classical", "club", "dance", "fullbass", "fullbasstreble", "fulltreble", "headphones", "largehall", "live", "party", "pop", "reggae", "rock", "ska", "soft", "softrock", "techno"],
       boosts: [1, 1.5, 2, 3, 5],

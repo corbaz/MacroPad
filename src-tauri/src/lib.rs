@@ -828,7 +828,7 @@ fn store_capture(pending: &Path, name: &str) -> std::io::Result<PathBuf> {
 }
 
 /// Volume every start begins with.
-const START_VOLUME_STEPS: u8 = 5;
+const START_VOLUME_STEPS: u8 = 10;
 /// Microphone volume every start begins with.
 const START_MIC_STEPS: u8 = 9;
 
@@ -1070,10 +1070,11 @@ pub fn run() {
             let icons_dir = dir.join("icons");
             let shared = Arc::new(Mutex::new(App { config_path, icons_dir, config, audio, enhancer: None, recorder: None, screen: None, pending: None }));
             app.manage(shared.clone());
-            // Every start begins from the same sound: volume 5, balance in the
-            // middle, microphone 9. Then the enhancer resumes if it was on.
+            // Every start begins from the same sound: volume 10, boost 300 %
+            // with the Party curve, balance in the middle, microphone 9. Then
+            // the enhancer resumes if it was on.
             if let Ok(mut state) = shared.lock() {
-                state.config.enhancer.balance = 0;
+                state.config.enhancer = state.config.enhancer.clone().at_start();
                 let _ = state.audio.set_mic_steps(START_MIC_STEPS);
                 if state.config.enhancer.enabled {
                     let settings = state.config.enhancer.clone();
