@@ -44,7 +44,12 @@ const APP_DIR: &str = "MacroPad";
 #[derive(Serialize, Clone)]
 struct Tab {
     id: &'static str,
-    label: &'static str,
+    /// The owner's name for the tab, else its default; empty for an unnamed custom tab.
+    label: String,
+    /// The name the tab gets back when the owner's name is cleared.
+    default_label: &'static str,
+    /// One of the owner-named tabs of the second row.
+    custom: bool,
     /// Number of keys the tab holds.
     slots: usize,
 }
@@ -73,8 +78,7 @@ struct KeyRef {
     slot: usize,
 }
 
-/// Id of the tab that gathers the favourite keys of every panel.
-const FAVORITES_TAB: &str = "favorites";
+use config::FAVORITES_TAB;
 
 struct App {
     config_path: PathBuf,
@@ -130,10 +134,18 @@ fn with_app<T>(state: tauri::State<'_, Shared>, work: impl FnOnce(&mut App) -> R
     work(&mut app)
 }
 
-/// The panel's tabs: Favorites follows Home and shows keys of the other panels.
-fn tab_list() -> Vec<Tab> {
-    let mut tabs: Vec<Tab> = config::TABS.iter().map(|(id, label)| Tab { id, label, slots: config::slots_for(id) }).collect();
-    tabs.insert(1, Tab { id: FAVORITES_TAB, label: "Favorites", slots: config::GRID_SLOTS });
+/// The panel's tabs with the owner's names: Favorites follows Home and shows
+/// keys of the other panels; the custom tabs come last, as the second row.
+fn tab_list(config: &Config) -> Vec<Tab> {
+    let tab = |id: &'static str, default_label: &'static str, slots: usize| Tab {
+        id,
+        label: config.tab_label(id),
+        default_label,
+        custom: config::is_custom_tab(id),
+        slots,
+    };
+    let mut tabs: Vec<Tab> = config::TABS.iter().map(|(id, label)| tab(id, label, config::slots_for(id))).collect();
+    tabs.insert(1, tab(FAVORITES_TAB, "Favorites", config::GRID_SLOTS));
     tabs
 }
 
@@ -141,7 +153,7 @@ fn state_of(app: &App) -> Result<AppState, String> {
     let audio = app.audio.state().map_err(|e| format!("audio state unavailable: {e}"))?;
     Ok(AppState {
         version: VERSION,
-        tabs: tab_list(),
+        tabs: tab_list(&app.config),
         favorites: app.config.favorites().map(|b| KeyRef { tab: b.tab.clone(), slot: b.slot }).collect(),
         protected: app
             .config
@@ -194,7 +206,17 @@ fn press_button(state: tauri::State<'_, Shared>, tab: String, slot: usize) -> Re
 
 #[tauri::command]
 fn set_button(state: tauri::State<'_, Shared>, button: Button) -> Result<AppState, String> {
-    with_app(state, |app| save_key(app, button))
+    with_app(state, |app| edit_key(app, button))
+}
+
+/// Saves a key from the editor, which sends no star or lock: the key keeps the
+/// ones it had, which only `set_flags` changes.
+fn edit_key(app: &mut App, mut button: Button) -> Result<AppState, String> {
+    if let Some(previous) = app.config.button(&button.tab, button.slot) {
+        button.favorite = previous.favorite;
+        button.locked = previous.locked;
+    }
+    save_key(app, button)
 }
 
 /// Saves a key edited by hand. Fills in what the form may leave out: `https://`
@@ -521,6 +543,46 @@ mod tests {
         let other = save_key(&mut app, key("internet", 5, "Other", Action::Url { url: "https://a.com".to_string() })).unwrap();
         let stored = other.buttons.iter().find(|b| b.slot == 5 && b.tab == "internet").unwrap();
         assert!(stored.icon.is_none() && stored.background.is_none());
+        std::fs::remove_dir_all(app.icons_dir.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn the_tab_bar_has_six_built_in_tabs_then_six_custom_ones_with_their_names() {
+        let mut config = Config::default_config();
+        config.rename_tab("custom2", "Work").unwrap();
+        config.rename_tab("system", "Tools").unwrap();
+        let tabs = tab_list(&config);
+        let ids: Vec<&str> = tabs.iter().map(|t| t.id).collect();
+        assert_eq!(ids, ["home", "favorites", "internet", "system", "macros", "config", "custom1", "custom2", "custom3", "custom4", "custom5", "custom6"]);
+        assert!(tabs[..6].iter().all(|t| !t.custom) && tabs[6..].iter().all(|t| t.custom && t.slots == 16));
+        assert_eq!((tabs[3].label.as_str(), tabs[3].default_label), ("Tools", "System"));
+        assert_eq!((tabs[7].label.as_str(), tabs[6].label.as_str()), ("Work", ""));
+    }
+
+    #[test]
+    fn editing_a_key_keeps_its_star_and_lock() {
+        let mut app = temp_app("flags");
+        let url = Action::Url { url: "https://a.com".to_string() };
+        save_key(&mut app, key("internet", 2, "A", url.clone())).unwrap();
+        app.config.set_flags("internet", 2, true, true).unwrap();
+        // The editor sends the key without its flags.
+        let result = edit_key(&mut app, key("internet", 2, "Renamed", Action::Url { url: "https://b.com".to_string() })).unwrap();
+        let stored = result.buttons.iter().find(|b| b.tab == "internet" && b.slot == 2).unwrap();
+        assert_eq!((stored.title.as_str(), stored.favorite, stored.locked), ("Renamed", true, true));
+        // A new key starts without them.
+        let result = edit_key(&mut app, key("internet", 3, "New", url)).unwrap();
+        let stored = result.buttons.iter().find(|b| b.tab == "internet" && b.slot == 3).unwrap();
+        assert!(!stored.favorite && !stored.locked);
+        std::fs::remove_dir_all(app.icons_dir.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn renaming_a_tab_is_saved_and_reported() {
+        let mut app = temp_app("rename");
+        let result = rename(&mut app, "custom1", "Música").unwrap();
+        assert_eq!(result.tabs.iter().find(|t| t.id == "custom1").unwrap().label, "Música");
+        assert_eq!(Config::load(&app.config_path).unwrap().tab_label("custom1"), "Música");
+        assert!(rename(&mut app, "config", "X").is_err());
         std::fs::remove_dir_all(app.icons_dir.parent().unwrap()).ok();
     }
 
@@ -873,6 +935,18 @@ fn hide_panel(app: AppHandle) {
     hide(&app);
 }
 
+/// Names a tab; an empty name gives it its default name back.
+#[tauri::command]
+fn rename_tab(state: tauri::State<'_, Shared>, tab: String, name: String) -> Result<AppState, String> {
+    with_app(state, |app| rename(app, &tab, &name))
+}
+
+fn rename(app: &mut App, tab: &str, name: &str) -> Result<AppState, String> {
+    app.config.rename_tab(tab, name).map_err(|e| e.to_string())?;
+    app.config.save(&app.config_path).map_err(|e| e.to_string())?;
+    state_of(app)
+}
+
 /// Switches between the dark and light colour schemes and remembers the choice.
 #[tauri::command]
 fn set_theme(state: tauri::State<'_, Shared>, theme: Theme) -> Result<AppState, String> {
@@ -1051,6 +1125,7 @@ pub fn run() {
             save_capture,
             discard_capture,
             set_flags,
+            rename_tab,
             clear_buttons,
             set_mic_volume,
             set_volume,

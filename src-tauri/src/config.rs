@@ -4,14 +4,38 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
 
-/// Id and display name of every tab, in display order.
-pub const TABS: [(&str, &str); 5] = [
+/// Id and default name of every tab, in display order. The custom tabs, the
+/// second row of the panel, have no name until the owner gives them one.
+pub const TABS: [(&str, &str); 11] = [
     ("home", "Home"),
     ("internet", "Internet"),
     ("system", "System"),
     ("macros", "Macros"),
     ("config", "Config"),
+    ("custom1", ""),
+    ("custom2", ""),
+    ("custom3", ""),
+    ("custom4", ""),
+    ("custom5", ""),
+    ("custom6", ""),
 ];
+
+/// Id of the tab that gathers the favourite keys of every panel. It holds no
+/// keys of its own, so it is not in `TABS`, but it can be renamed.
+pub const FAVORITES_TAB: &str = "favorites";
+
+/// Longest tab name, in characters, so the name fits its tab.
+pub const TAB_NAME_MAX: usize = 16;
+
+/// Whether the tab is one of the owner-named tabs of the second row.
+pub fn is_custom_tab(id: &str) -> bool {
+    id.starts_with("custom")
+}
+
+/// Whether the tab may be renamed: every tab but Config, which stays findable.
+fn is_renamable(id: &str) -> bool {
+    id == FAVORITES_TAB || TABS.iter().any(|(tab, _)| *tab == id && *tab != "config")
+}
 
 /// Keys on the Home tab: three columns by two rows, above the audio knobs.
 pub const HOME_SLOTS: usize = 6;
@@ -78,6 +102,9 @@ pub struct Config {
     /// Audio enhancer: boost, equaliser preset, balance and output.
     #[serde(default)]
     pub enhancer: crate::dsp::Settings,
+    /// Names the owner gave to tabs, by tab id. A tab without one keeps its default.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub tab_names: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug)]
@@ -106,7 +133,37 @@ impl Config {
             theme: Theme::Dark,
             buttons: Vec::new(),
             enhancer: Default::default(),
+            tab_names: Default::default(),
         }
+    }
+
+    /// The name a tab shows: the owner's name, else its default (empty for an
+    /// unnamed custom tab).
+    pub fn tab_label(&self, id: &str) -> String {
+        if let Some(name) = self.tab_names.get(id) {
+            return name.clone();
+        }
+        if id == FAVORITES_TAB {
+            return "Favorites".to_string();
+        }
+        TABS.iter().find(|(tab, _)| *tab == id).map_or(String::new(), |(_, label)| label.to_string())
+    }
+
+    /// Names a tab. An empty name gives it its default name back.
+    pub fn rename_tab(&mut self, id: &str, name: &str) -> Result<(), ConfigError> {
+        if !is_renamable(id) {
+            return Err(ConfigError::Invalid(format!("the tab {id:?} cannot be renamed")));
+        }
+        let name = name.trim();
+        if name.chars().count() > TAB_NAME_MAX {
+            return Err(ConfigError::Invalid(format!("a tab name can have at most {TAB_NAME_MAX} characters")));
+        }
+        if name.is_empty() {
+            self.tab_names.remove(id);
+        } else {
+            self.tab_names.insert(id.to_string(), name.to_string());
+        }
+        Ok(())
     }
 
     /// The default configuration: audio keys on the Home tab, the rest empty.
@@ -272,6 +329,12 @@ impl Config {
                 "unsupported schema {} (expected 1)",
                 self.schema
             )));
+        }
+        for (id, name) in &self.tab_names {
+            let name = name.trim();
+            if !is_renamable(id) || name.is_empty() || name.chars().count() > TAB_NAME_MAX {
+                return Err(ConfigError::Invalid(format!("tab name {name:?} for {id:?} is not allowed")));
+            }
         }
         let mut seen = Vec::new();
         for button in &self.buttons {
@@ -465,6 +528,55 @@ mod tests {
         assert!(config.set_button(button("internet", 16, Action::Mute)).is_err());
         assert!(config.set_button(button("home", 5, Action::Mute)).is_ok());
         assert!(config.set_button(button("home", 6, Action::Mute)).is_err());
+    }
+
+    #[test]
+    fn six_custom_tabs_follow_the_built_in_ones_with_a_full_grid() {
+        let custom: Vec<&str> = TABS.iter().map(|(id, _)| *id).filter(|id| is_custom_tab(id)).collect();
+        assert_eq!(custom, ["custom1", "custom2", "custom3", "custom4", "custom5", "custom6"]);
+        assert_eq!(TABS.iter().position(|(id, _)| *id == "custom1"), Some(5), "after the built-in tabs");
+        let mut config = Config::default_config();
+        assert!(config.set_button(button("custom6", 15, Action::Mute)).is_ok());
+        assert!(config.set_button(button("custom6", 16, Action::Mute)).is_err());
+        // Unnamed custom tabs have no label; built-in tabs keep theirs.
+        assert_eq!(config.tab_label("custom1"), "");
+        assert_eq!(config.tab_label("internet"), "Internet");
+        assert_eq!(config.tab_label(FAVORITES_TAB), "Favorites");
+    }
+
+    #[test]
+    fn tabs_can_be_renamed_and_the_names_are_saved() {
+        let mut config = Config::default_config();
+        config.rename_tab("custom1", "  Work  ").unwrap();
+        config.rename_tab("internet", "Web").unwrap();
+        config.rename_tab(FAVORITES_TAB, "Stars").unwrap();
+        assert_eq!(config.tab_label("custom1"), "Work");
+        assert_eq!(config.tab_label("internet"), "Web");
+        assert_eq!(config.tab_label(FAVORITES_TAB), "Stars");
+
+        let raw = toml::to_string_pretty(&config).unwrap();
+        let loaded: Config = toml::from_str(&raw).unwrap();
+        assert!(loaded.validate().is_ok());
+        assert_eq!(loaded.tab_label("custom1"), "Work");
+
+        // An empty name gives the tab its default name back.
+        config.rename_tab("internet", "   ").unwrap();
+        assert_eq!(config.tab_label("internet"), "Internet");
+
+        assert!(config.rename_tab("config", "Setup").is_err(), "Config keeps its name");
+        assert!(config.rename_tab("nowhere", "X").is_err());
+        assert!(config.rename_tab("custom2", &"x".repeat(TAB_NAME_MAX + 1)).is_err());
+        assert!(config.rename_tab("custom2", &"ñ".repeat(TAB_NAME_MAX)).is_ok(), "counted in characters");
+    }
+
+    #[test]
+    fn a_config_without_tab_names_still_loads_and_saves_without_them() {
+        let config = Config::default_config();
+        let raw = toml::to_string_pretty(&config).unwrap();
+        assert!(!raw.contains("tab_names"));
+        let loaded: Config = toml::from_str("schema = 1\n").unwrap();
+        assert!(loaded.validate().is_ok());
+        assert!(toml::from_str::<Config>("schema = 1\n[tab_names]\nnowhere = \"X\"\n").unwrap().validate().is_err());
     }
 
     #[test]
