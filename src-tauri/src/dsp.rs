@@ -38,6 +38,9 @@ pub struct Settings {
     pub enabled: bool,
     /// Id of the device the processed sound plays on, such as the TV.
     pub output: String,
+    /// Name of that device. macOS numbers its devices anew after a restart,
+    /// so the name finds it again when the id no longer does.
+    pub output_name: String,
     /// Volume multiplier, one of `BOOST_STEPS`.
     pub boost: f32,
     /// Name of the preset in `PRESETS`.
@@ -48,7 +51,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { enabled: false, output: String::new(), boost: 1.0, preset: "flat".to_string(), balance: 0 }
+        Settings { enabled: false, output: String::new(), output_name: String::new(), boost: 1.0, preset: "flat".to_string(), balance: 0 }
     }
 }
 
@@ -194,7 +197,7 @@ mod tests {
     use super::*;
 
     fn settings(boost: f32, preset: &str, balance: i8) -> Settings {
-        Settings { enabled: true, output: String::new(), boost, preset: preset.to_string(), balance }
+        Settings { enabled: true, output: String::new(), output_name: String::new(), boost, preset: preset.to_string(), balance }
     }
 
     fn sine(frequency: f32, level: f32, rate: f32, length: usize) -> Vec<f32> {
@@ -260,7 +263,7 @@ mod tests {
 
     #[test]
     fn settings_are_kept_within_the_offered_values() {
-        let odd = Settings { enabled: true, output: "tv".into(), boost: 4.2, preset: "disco".into(), balance: 9 }.normalized();
+        let odd = Settings { enabled: true, output: "tv".into(), output_name: String::new(), boost: 4.2, preset: "disco".into(), balance: 9 }.normalized();
         assert_eq!((odd.boost, odd.preset.as_str(), odd.balance), (5.0, "flat", 5));
         assert_eq!(Settings::default().bands(), [0.0, 0.0, 0.0]);
         assert_eq!(settings(1.0, "rock", 0).bands(), [8.0, -3.0, 7.0]);

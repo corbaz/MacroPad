@@ -611,6 +611,26 @@ mod tests {
     }
 
     #[test]
+    fn the_real_output_is_found_by_name_when_its_id_changed() {
+        // macOS numbers its devices anew after a restart: the stored id is gone
+        // and the cable is the system default.
+        let cable_name = format!("{} (virtual cable)", platform::enhancer::CABLE_PLAYBACK);
+        let outputs = [device("77", &cable_name, true), device("90", "Teams Audio", false), device("91", "MacBook Speakers", false)];
+        let settings = crate::dsp::Settings { enabled: true, output: "1024".into(), output_name: "MacBook Speakers".into(), ..Default::default() };
+        assert_eq!(route(&outputs, &settings).unwrap().output.id, "91");
+        assert_eq!(real_output(&outputs, &settings).unwrap().id, "91");
+
+        // An id now used by another device does not win over the stored name.
+        let reused = crate::dsp::Settings { output: "90".into(), ..settings.clone() };
+        assert_eq!(route(&outputs, &reused).unwrap().output.id, "91");
+
+        // Nothing known: the first real output, never silence on the cable.
+        let unknown = crate::dsp::Settings { output: "1024".into(), output_name: String::new(), ..settings };
+        assert_eq!(route(&outputs, &unknown).unwrap().output.id, "90");
+        assert!(real_output(&outputs[..1], &unknown).is_none());
+    }
+
+    #[test]
     fn dropping_an_unsupported_file_leaves_the_key_alone() {
         let mut app = temp_app("bad");
         let folder = app.icons_dir.parent().unwrap().to_path_buf();
@@ -639,7 +659,7 @@ fn set_output(state: tauri::State<'_, Shared>, id: String) -> Result<(), String>
         // While the enhancer runs, the system plays into the cable: the chosen
         // device becomes where the processed sound goes instead.
         if app.config.enhancer.enabled {
-            let settings = crate::dsp::Settings { output: id, ..app.config.enhancer.clone() };
+            let settings = crate::dsp::Settings { output: id, output_name: String::new(), ..app.config.enhancer.clone() };
             return apply_enhancer(app, settings).map(|_| ());
         }
         app.audio.set_default_output(&id).map_err(|e| e.to_string())
@@ -839,12 +859,22 @@ fn route(outputs: &[AudioDevice], settings: &crate::dsp::Settings) -> Result<Rou
         .iter()
         .find(|device| is_cable(device))
         .ok_or_else(|| format!("the virtual cable ({}) is not installed", platform::enhancer::CABLE_PRODUCT))?;
-    let output = outputs
-        .iter()
-        .find(|device| device.id == settings.output && !is_cable(device))
-        .or_else(|| outputs.iter().find(|device| device.is_default && !is_cable(device)))
-        .ok_or_else(|| "choose the output the enhanced sound should play on".to_string())?;
+    let output = real_output(outputs, settings).ok_or_else(|| "choose the output the enhanced sound should play on".to_string())?;
     Ok(Route { cable: cable.id.clone(), output: output.clone() })
+}
+
+/// The real device the enhanced sound plays on: the stored one, found by id
+/// (when its name still matches) or else by name, since macOS numbers its
+/// devices anew after a restart; then the default output; then the first real
+/// output, so the sound never stays trapped in the cable.
+fn real_output<'a>(outputs: &'a [AudioDevice], settings: &crate::dsp::Settings) -> Option<&'a AudioDevice> {
+    let real = || outputs.iter().filter(|device| !device.name.starts_with(platform::enhancer::CABLE_PLAYBACK));
+    let named = |device: &&AudioDevice| !settings.output_name.is_empty() && device.name == settings.output_name;
+    real()
+        .find(|device| device.id == settings.output && (settings.output_name.is_empty() || named(device)))
+        .or_else(|| real().find(named))
+        .or_else(|| real().find(|device| device.is_default))
+        .or_else(|| real().next())
 }
 
 /// Turns the enhancer on, off or updates it, routing the system sound through
@@ -857,6 +887,7 @@ fn apply_enhancer(app: &mut App, settings: crate::dsp::Settings) -> Result<AppSt
         // Restart when the sound must go to another device than the running one.
         let restart = app.enhancer.is_none() || app.config.enhancer.output != route.output.id;
         settings.output = route.output.id.clone();
+        settings.output_name = route.output.name.clone();
         if restart {
             app.enhancer = None;
             app.enhancer = Some(
@@ -882,8 +913,8 @@ fn apply_enhancer(app: &mut App, settings: crate::dsp::Settings) -> Result<AppSt
     } else if app.enhancer.take().is_some() || app.config.enhancer.enabled {
         app.audio.control_output(None);
         // Give the system its real output back.
-        if outputs.iter().any(|device| device.id == settings.output) {
-            app.audio.set_default_output(&settings.output).map_err(|e| e.to_string())?;
+        if let Some(output) = real_output(&outputs, &settings) {
+            app.audio.set_default_output(&output.id).map_err(|e| e.to_string())?;
         }
     }
     app.config.enhancer = settings;
