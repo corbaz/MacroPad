@@ -426,11 +426,14 @@ const TOOL_ICONS = {
   clear: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',
 };
 
-/// Star, padlock, pencil and trash in the top right corner of a used key. An
+/// The star in the top left corner of a used key; padlock, copy, pencil and
+/// trash in the bottom right one, where they leave the icon and name free. An
 /// active star or closed padlock stays visible; the rest appear on hover.
 function keyTools(ref, button) {
+  const star = document.createElement("div");
+  star.className = "key-tools key-tools-star";
   const tools = document.createElement("div");
-  tools.className = "key-tools";
+  tools.className = "key-tools key-tools-corner";
   const tool = (name, icon, label, active, action) => {
     const control = document.createElement("span");
     control.className = `key-tool key-tool-${name}${active ? " is-on" : ""}`;
@@ -450,10 +453,12 @@ function keyTools(ref, button) {
   const locked = Boolean(button.locked);
   const flags = (nextFavorite, nextLocked, message) =>
     run("set_flags", { tab: ref.tab, slot: ref.slot, favorite: nextFavorite, locked: nextLocked }, message);
-  tools.append(
+  star.append(
     tool("favorite", "favorite", favorite ? "Remove from Favorites" : "Add to Favorites", favorite, () =>
       flags(!favorite, locked, favorite ? "Removed from Favorites" : "Added to Favorites"),
     ),
+  );
+  tools.append(
     tool("lock", locked ? "locked" : "unlocked", locked ? "Unlock: allow clearing" : "Lock: prevent clearing", locked, () =>
       flags(favorite, !locked, locked ? "Unlocked" : "Locked"),
     ),
@@ -477,7 +482,9 @@ function keyTools(ref, button) {
       tool("clear", "clear", "Clear this key", false, () => run("clear_button", { tab: ref.tab, slot: ref.slot }, `Cleared "${button.title}"`)),
     );
   }
-  return tools;
+  const corners = document.createDocumentFragment();
+  corners.append(star, tools);
+  return corners;
 }
 
 function monogram(title) {

@@ -2465,3 +2465,17 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* ---------- Key tools: the star top left, the others bottom right ---------- */
+
+.key-tools.key-tools-star {
+  top: 9px;
+  left: 9px;
+  right: auto;
+}
+
+.key-tools.key-tools-corner {
+  top: auto;
+  bottom: 9px;
+  right: 9px;
+}
