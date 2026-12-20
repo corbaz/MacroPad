@@ -6,7 +6,7 @@ Branch: main (the owner's repo and the Mac sync from main). Runner: `cargo test 
 ## Specs
 
 - S1. A second row of tabs: "otra linea mas de tab sin nombre 6 tab mas". Six extra panels of 4x4 keys, below the current row. Assumption: an unnamed tab shows a neutral placeholder ("Panel 7".."Panel 12") so it can be clicked.
-- S2. "en config se pueden editar los nombre de cada tab". Every tab name can be edited from Config and is stored in the TOML config. Assumption: Config itself keeps its name so the owner can always find it; clearing a name restores the default.
+- S2. "en config se pueden editar los nombre de cada tab". Every tab name can be edited from Config and is stored in the TOML config. Config keeps its name so the owner can always find it, and Favorites keeps its name and wears a yellow star (L6); clearing a name restores the default.
 - S3. "mejoremos como manejarnos en config ... estan medio complicado de entender y debe sesencillos sus funcionalidade editar pesta tab editar titulo delkey elegido la urrl o path del comando mejora su ui/ux principalmente con todas la funcionalidade de esta pestaña eligienod lo mas pro de la comunidad en este tipo de config". Keep every current Config function (choose panel, choose key, action type, title, application or address, save, clear, move/copy to another panel, multi-select clear, favourites view, open settings folder) and lay them out like the Stream Deck software: key canvas on the left mirroring the real grid, property inspector for the chosen key on the right.
 - S4. Both versions (Windows and macOS): "para ambas".
 
