@@ -21,7 +21,7 @@ pub const TABS: [(&str, &str); 11] = [
 ];
 
 /// Id of the tab that gathers the favourite keys of every panel. It holds no
-/// keys of its own, so it is not in `TABS`, but it can be renamed.
+/// keys of its own, so it is not in `TABS`, and it always keeps its name.
 pub const FAVORITES_TAB: &str = "favorites";
 
 /// Longest tab name, in characters, so the name fits its tab.
@@ -32,9 +32,10 @@ pub fn is_custom_tab(id: &str) -> bool {
     id.starts_with("custom")
 }
 
-/// Whether the tab may be renamed: every tab but Config, which stays findable.
+/// Whether the tab may be renamed: every tab but Config, which stays findable,
+/// and Favorites, which is not in `TABS`.
 fn is_renamable(id: &str) -> bool {
-    id == FAVORITES_TAB || TABS.iter().any(|(tab, _)| *tab == id && *tab != "config")
+    TABS.iter().any(|(tab, _)| *tab == id && *tab != "config")
 }
 
 /// Keys on the Home tab: three columns by two rows, above the audio knobs.
@@ -140,11 +141,11 @@ impl Config {
     /// The name a tab shows: the owner's name, else its default (empty for an
     /// unnamed custom tab).
     pub fn tab_label(&self, id: &str) -> String {
-        if let Some(name) = self.tab_names.get(id) {
-            return name.clone();
-        }
         if id == FAVORITES_TAB {
             return "Favorites".to_string();
+        }
+        if let Some(name) = self.tab_names.get(id) {
+            return name.clone();
         }
         TABS.iter().find(|(tab, _)| *tab == id).map_or(String::new(), |(_, label)| label.to_string())
     }
@@ -193,7 +194,9 @@ impl Config {
             return Ok(Config::default_config());
         }
         let raw = fs::read_to_string(path).map_err(|e| ConfigError::Io(e.to_string()))?;
-        let config: Config = toml::from_str(&raw).map_err(|e| ConfigError::Parse(e.to_string()))?;
+        let mut config: Config = toml::from_str(&raw).map_err(|e| ConfigError::Parse(e.to_string()))?;
+        // An earlier build let Favorites be renamed; it keeps its name now.
+        config.tab_names.remove(FAVORITES_TAB);
         config.validate()?;
         Ok(config)
     }
@@ -549,10 +552,10 @@ mod tests {
         let mut config = Config::default_config();
         config.rename_tab("custom1", "  Work  ").unwrap();
         config.rename_tab("internet", "Web").unwrap();
-        config.rename_tab(FAVORITES_TAB, "Stars").unwrap();
         assert_eq!(config.tab_label("custom1"), "Work");
         assert_eq!(config.tab_label("internet"), "Web");
-        assert_eq!(config.tab_label(FAVORITES_TAB), "Stars");
+        assert!(config.rename_tab(FAVORITES_TAB, "Stars").is_err(), "Favorites keeps its name");
+        assert_eq!(config.tab_label(FAVORITES_TAB), "Favorites");
 
         let raw = toml::to_string_pretty(&config).unwrap();
         let loaded: Config = toml::from_str(&raw).unwrap();
@@ -577,6 +580,18 @@ mod tests {
         let loaded: Config = toml::from_str("schema = 1\n").unwrap();
         assert!(loaded.validate().is_ok());
         assert!(toml::from_str::<Config>("schema = 1\n[tab_names]\nnowhere = \"X\"\n").unwrap().validate().is_err());
+    }
+
+    #[test]
+    fn a_name_given_to_favorites_by_an_earlier_build_is_dropped_on_load() {
+        let dir = std::env::temp_dir().join(format!("macropad-favorites-name-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "schema = 1\n[tab_names]\nfavorites = \"Stars\"\ncustom1 = \"Work\"\n").unwrap();
+        let config = Config::load(&path).expect("the config still loads");
+        assert_eq!(config.tab_label(FAVORITES_TAB), "Favorites");
+        assert_eq!(config.tab_label("custom1"), "Work");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

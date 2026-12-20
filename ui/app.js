@@ -367,7 +367,7 @@ function renderTabs() {
         const button = document.createElement("button");
         button.type = "button";
         button.className = `tab${tab.id === currentTab ? " is-active" : ""}${tab.label ? "" : " is-unnamed"}`;
-        button.textContent = tabName(tab);
+        button.innerHTML = tabMarkup(tab);
         if (!tab.label) button.title = "Name this tab in Config";
         button.addEventListener("click", () => {
           currentTab = tab.id;
@@ -384,6 +384,12 @@ function renderTabs() {
 // A tab's name; an unnamed custom tab shows its position instead ("Panel 7").
 function tabName(tab) {
   return tab.label || `Panel ${state.tabs.indexOf(tab) + 1}`;
+}
+
+// A tab's name as shown on a tab button: Favorites carries a yellow star.
+function tabMarkup(tab) {
+  const star = tab.id === "favorites" ? `<svg class="tab-star" viewBox="0 0 24 24" aria-hidden="true">${TOOL_ICONS.favorite}</svg>` : "";
+  return `${star}${escapeHtml(tabName(tab))}`;
 }
 
 /// The icon of a key: its stored picture, a built-in symbol or its initials.
@@ -1117,7 +1123,7 @@ function dropTarget(x, y) {
 function dropPlace(x, y) {
   if (currentTab === "favorites") return null;
   if (currentTab === "config") {
-    const element = document.elementsFromPoint(x, y).find((item) => item.classList?.contains("slot"));
+    const element = document.elementsFromPoint(x, y).find((item) => item.classList?.contains("slot") && item.dataset.tab);
     return element ? { element, tab: element.dataset.tab, slot: Number(element.dataset.slot) } : null;
   }
   const element = dropTarget(x, y);
@@ -1290,8 +1296,9 @@ function renderPanelBar() {
   const bar = el("section", "panel panel-bar");
   const chooser = el("div", "panel-chooser");
   const chip = (tab) => {
-    const control = el("button", `panel-chip${tab.id === editing.view ? " is-active" : ""}${tab.label ? "" : " is-unnamed"}`, tabName(tab));
+    const control = el("button", `panel-chip${tab.id === editing.view ? " is-active" : ""}${tab.label ? "" : " is-unnamed"}`);
     control.type = "button";
+    control.innerHTML = tabMarkup(tab);
     control.addEventListener("click", () => choosePanel(tab.id));
     return control;
   };
@@ -1324,8 +1331,14 @@ function renderPanelBar() {
     if (!tab || value === tab.label) return;
     run("rename_tab", { tab: tab.id, name: value }, value ? `Tab renamed to "${value}"` : "Tab name reset");
   });
+  // Favorites always keeps its name.
+  const fixed = editing.view === "favorites";
+  if (fixed) Object.assign(name, { value: "Favorites", disabled: true });
   const naming = el("div", "panel-naming");
-  naming.append(field("Tab name", name), el("p", "field-hint", "Shown on the tab. Leave it empty for the default name."));
+  naming.append(
+    field("Tab name", name),
+    el("p", "field-hint", fixed ? "Favorites always keeps its name." : "Shown on the tab. Leave it empty for the default name."),
+  );
   bar.append(chooser, naming);
   return bar;
 }
@@ -1344,11 +1357,14 @@ function renderCanvas() {
       render();
     }),
   );
+  // Favorites shows its whole grid: the starred keys first, then empty places.
   const refs =
-    editing.view === "favorites" ? state.favorites : Array.from({ length: slotsOf(editing.tab) }, (_, slot) => ({ tab: editing.tab, slot }));
+    editing.view === "favorites"
+      ? Array.from({ length: slotsOf("favorites") }, (_, position) => state.favorites[position] ?? null)
+      : Array.from({ length: slotsOf(editing.tab) }, (_, slot) => ({ tab: editing.tab, slot }));
   if (picking.on) {
     const all = actionButton("All", "btn-small", () => {
-      for (const { tab, slot } of refs) if (buttonAt(tab, slot) && !isProtected(tab, slot)) picking.keys.add(`${tab}/${slot}`);
+      for (const { tab, slot } of refs.filter(Boolean)) if (buttonAt(tab, slot) && !isProtected(tab, slot)) picking.keys.add(`${tab}/${slot}`);
       render();
     });
     const clear = actionButton(`Clear (${picking.keys.size})`, "btn-small btn-danger", async () => {
@@ -1374,16 +1390,31 @@ function renderCanvas() {
   head.append(tools);
 
   const grid = el("div", `canvas-grid${editing.view === "home" ? " is-home" : ""}`);
-  if (refs.length === 0) grid.append(el("p", "field-hint", "No favourites yet: click the star on a key to add it."));
-  refs.forEach(({ tab, slot }, position) => grid.append(canvasKey(tab, slot, position)));
+  refs.forEach((ref, position) => grid.append(ref ? canvasKey(ref.tab, ref.slot, position) : emptyFavorite(position)));
 
   const foot = el("div", "canvas-foot");
   foot.append(
-    el("p", "field-hint", picking.on ? "Tick the keys to clear." : "Click a key to edit it. Drop a shortcut, file or web link on a key to program it."),
+    el(
+      "p",
+      "field-hint",
+      picking.on
+        ? "Tick the keys to clear."
+        : editing.view === "favorites"
+        ? "Starred keys of every panel. Editing one here changes it on its own panel."
+        : "Click a key to edit it. Drop a shortcut, file or web link on a key to program it.",
+    ),
     actionButton("Settings folder", "btn-small btn-link", () => run("open_config_folder")),
   );
   section.append(head, grid, foot);
   return section;
+}
+
+// A free place on Favorites: it fills when a key on any panel gets its star.
+function emptyFavorite(position) {
+  const place = el("div", "slot is-free");
+  place.innerHTML = `<span class="slot-number">${position + 1}</span>`;
+  place.title = "Star a key on any panel to show it here";
+  return place;
 }
 
 // A miniature key: its picture, icon or initials, and its number.

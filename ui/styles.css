@@ -2280,3 +2280,105 @@ body {
 :root[data-theme="light"] .send-row {
   border-top-color: rgba(0, 0, 0, 0.08);
 }
+
+/* ---------- Config: the two lower panels fill the height ---------- */
+
+.editor-work {
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: 316px minmax(0, 1fr);
+  align-items: stretch;
+}
+
+.canvas,
+.inspector {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+/* The footer and the send row sit at the bottom of their panels. */
+.canvas-foot,
+.send-row {
+  margin-top: auto;
+}
+
+.canvas-grid {
+  margin-bottom: 12px;
+}
+
+.inspector .actions {
+  margin-bottom: 12px;
+}
+
+/* An empty place on Favorites: shown, but nothing to pick. */
+.slot.is-free {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* Favorites wears a yellow star on its tab. */
+.tab-star {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-right: 5px;
+  vertical-align: -2px;
+  fill: #ffc53d;
+  stroke: #ffc53d;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.panel-chip .tab-star {
+  width: 10px;
+  height: 10px;
+  margin-right: 3px;
+  vertical-align: -1px;
+}
+
+:root[data-theme="light"] .tab-star {
+  fill: #f0a800;
+  stroke: #d99400;
+}
+
+/* The first row of panels has five: they get the room the star needs. */
+.panel-chips:first-child {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+/* The hint keeps two lines so the panel bar never changes height. */
+.panel-naming .field-hint {
+  min-height: 2.8em;
+}
+
+/* The keys grow to fill the height of their panel. */
+.canvas-grid {
+  flex: 1;
+  grid-auto-rows: minmax(0, 1fr);
+}
+
+.canvas-grid .slot {
+  aspect-ratio: auto;
+  height: 100%;
+  min-height: 56px;
+}
+
+.action-tile {
+  height: 62px;
+}
+
+.inspector-fields .field {
+  margin-bottom: 14px;
+}
+
+/* Home has only two rows: its keys stay square instead of stretching. */
+.canvas-grid.is-home {
+  grid-auto-rows: auto;
+  align-content: start;
+}
+
+.canvas-grid.is-home .slot {
+  height: auto;
+  aspect-ratio: 1;
+}

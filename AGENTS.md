@@ -57,7 +57,8 @@ The version is the build time in Argentina (UTC-3), formatted `yyyy.MMdd.HHmm`
 
 Favorites follows Home on the first row. A second row holds six custom tabs
 (`custom1`..`custom6`, 4x4 keys each) that show "Panel 7".."Panel 12" until named.
-Every tab but Config can be renamed (at most 16 characters); the names are kept
+Every tab but Config and Favorites (which wears a yellow star) can be renamed
+(at most 16 characters); the names are kept
 in `[tab_names]` of the config, and an empty name restores the default.
 
 Every key is configurable. A key shows the application icon with its name below.
