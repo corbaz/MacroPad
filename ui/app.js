@@ -22,7 +22,7 @@ function createPreviewBridge() {
     ].map(([id, label, slots]) => ({ id, label, default_label: label, custom: id.startsWith("custom"), slots })),
     theme: "dark",
     enhancer: {
-      settings: { enabled: false, output: "", boost: 1, preset: "flat", balance: 0 },
+      settings: { enabled: false, output: "", boost: 1, preset: "soft", balance: 0 },
       available: true,
       presets: ["flat", "classical", "club", "dance", "fullbass", "fullbasstreble", "fulltreble", "headphones", "largehall", "live", "party", "pop", "reggae", "rock", "ska", "soft", "softrock", "techno"],
       boosts: [1, 1.5, 2, 3, 5],
@@ -312,19 +312,13 @@ function renderEnhancer() {
   boost.title = "Amplificación del volumen; un limitador evita que distorsione";
   boost.addEventListener("change", () => apply({ boost: Number(boost.value) }));
 
-  // Eighteen curves: a list, like the equalisers of music players.
-  const preset = document.createElement("select");
-  preset.className = "control enhancer-preset";
+  // One button per curve, so a single press changes it.
+  const preset = segmented(
+    info.presets.map((name) => [name, PRESET_LABELS[name] ?? name]),
+    settings.preset,
+  );
+  preset.classList.add("enhancer-preset");
   preset.title = "Curva de ecualización de 10 bandas (las de Winamp y VLC)";
-  preset.setAttribute("aria-label", "Ecualización");
-  for (const name of info.presets) {
-    const option = document.createElement("option");
-    option.value = name;
-    option.textContent = PRESET_LABELS[name] ?? name;
-    preset.append(option);
-  }
-  preset.value = settings.preset;
-  preset.disabled = !settings.enabled;
   preset.addEventListener("change", () => apply({ preset: preset.value }));
 
   // First line: switch and boost; second line: the presets. Dimmed while off.

@@ -50,6 +50,10 @@ pub const PRESETS: [Preset; 18] = [
     preset_of("techno", 5.0, [8.0, 5.6, 0.0, -5.6, -4.8, 0.0, 8.0, 9.6, 9.6, 8.8]),
 ];
 
+/// The curve a new installation starts with. Soft lifts the presence and the
+/// highs, the range hearing loses first with age, so voices sound clearer.
+pub const DEFAULT_PRESET: &str = "soft";
+
 /// Presets of earlier builds, which had three bands, and the curve that replaces them.
 const RENAMED: [(&str, &str); 3] = [("classic", "classical"), ("bass", "fullbass"), ("treble", "fulltreble")];
 
@@ -82,7 +86,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { enabled: false, output: String::new(), output_name: String::new(), boost: 1.0, preset: "flat".to_string(), balance: 0 }
+        Settings { enabled: false, output: String::new(), output_name: String::new(), boost: 1.0, preset: DEFAULT_PRESET.to_string(), balance: 0 }
     }
 }
 
@@ -380,6 +384,15 @@ mod tests {
     }
 
     #[test]
+    fn the_default_curve_brings_back_the_highs_that_fade_with_age() {
+        // Hearing past 60 loses the high frequencies first, where the
+        // consonants live, so the default lifts 3 kHz and up over the mids.
+        assert_eq!(Settings::default().preset, "soft");
+        assert!(response_db("soft", 6_000.0) - response_db("soft", 600.0) > 8.0);
+        assert!(response_db("soft", 3_000.0) > response_db("soft", 600.0));
+    }
+
+    #[test]
     fn presets_of_earlier_builds_map_to_their_closest_curve() {
         let renamed = |old: &str| settings(1.0, old, 0).normalized().preset;
         assert_eq!(renamed("classic"), "classical");
@@ -402,7 +415,7 @@ mod tests {
     fn settings_are_kept_within_the_offered_values() {
         let odd = Settings { enabled: true, output: "tv".into(), output_name: String::new(), boost: 4.2, preset: "disco".into(), balance: 9 }.normalized();
         assert_eq!((odd.boost, odd.preset.as_str(), odd.balance), (5.0, "flat", 5));
-        assert_eq!(Settings::default().curve().gains, [0.0; 10]);
+        assert_eq!(Settings::default().curve().name, "soft");
         assert_eq!(settings(1.0, "rock", 0).curve().name, "rock");
     }
 }

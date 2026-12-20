@@ -2383,22 +2383,22 @@ body {
   aspect-ratio: 1;
 }
 
-/* ---------- Enhancer: one line with switch, boost and the preset list ---------- */
-
-.enhancer {
-  flex-wrap: nowrap;
-}
+/* ---------- Enhancer: switch and boost, then a block of preset buttons ---------- */
 
 .enhancer .enhancer-preset {
-  flex: none;
-  flex-basis: auto;
-  width: 150px;
-  height: 26px;
-  font-size: 11px;
+  flex: 1 1 100%;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
 }
 
-.enhancer .enhancer-preset:disabled {
-  opacity: 0.45;
+.enhancer .enhancer-preset button {
+  height: 24px;
+  padding: 0 4px;
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ---------- Config: square keys with room between them ---------- */
