@@ -1064,6 +1064,40 @@ fn diagnostics(message: &str) {
 /// Whether the panel has been placed on screen once already.
 static PANEL_PLACED: AtomicBool = AtomicBool::new(false);
 
+/// Where the panel and the pointer were when a drag from the move button began.
+static PANEL_DRAG: Mutex<Option<((i32, i32), (f64, f64))>> = Mutex::new(None);
+
+/// Whether the panel must move itself while dragged: the system would only
+/// draw an outline, which a frameless panel does not show.
+#[tauri::command]
+fn panel_moves_itself() -> bool {
+    platform::screen::drag_shows_outline()
+}
+
+#[tauri::command]
+fn panel_drag_start(window: tauri::WebviewWindow) -> Result<(), String> {
+    let pointer = window.cursor_position().map_err(|e| e.to_string())?;
+    let position = window.outer_position().map_err(|e| e.to_string())?;
+    *PANEL_DRAG.lock().map_err(|_| "internal state unavailable".to_string())? = Some(((position.x, position.y), (pointer.x, pointer.y)));
+    Ok(())
+}
+
+/// Moves the panel after the pointer, from where the drag began.
+#[tauri::command]
+fn panel_drag_move(window: tauri::WebviewWindow) -> Result<(), String> {
+    let Some((start, pointer_start)) = *PANEL_DRAG.lock().map_err(|_| "internal state unavailable".to_string())? else { return Ok(()) };
+    let pointer = window.cursor_position().map_err(|e| e.to_string())?;
+    let (x, y) = platform::screen::dragged_to(start, pointer_start, (pointer.x, pointer.y));
+    window.set_position(tauri::PhysicalPosition::new(x, y)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn panel_drag_end() {
+    if let Ok(mut drag) = PANEL_DRAG.lock() {
+        *drag = None;
+    }
+}
+
 fn hide(app: &AppHandle) {
     diagnostics("hide");
     if let Some(window) = app.get_webview_window("main") {
@@ -1175,6 +1209,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_state,
+            panel_moves_itself,
+            panel_drag_start,
+            panel_drag_move,
+            panel_drag_end,
             press_button,
             set_button,
             clear_button,

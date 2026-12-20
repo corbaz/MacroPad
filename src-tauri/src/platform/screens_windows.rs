@@ -82,3 +82,14 @@ mod tests {
         assert_eq!(screens.iter().filter(|screen| screen.primary).count(), 1);
     }
 }
+
+/// Whether "Show window contents while dragging" is off, so Windows moves a
+/// dragged window only when it is dropped.
+pub fn drag_shows_outline() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETDRAGFULLWINDOWS, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS};
+    let mut full: BOOL = BOOL(1);
+    let read = unsafe {
+        SystemParametersInfoW(SPI_GETDRAGFULLWINDOWS, 0, Some(&mut full as *mut BOOL as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0))
+    };
+    read.is_ok() && !full.as_bool()
+}

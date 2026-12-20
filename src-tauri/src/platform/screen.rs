@@ -289,6 +289,28 @@ pub fn panel_screen(screens: &[Screen], on_tv: bool) -> Option<&Screen> {
     tv.or_else(|| screens.iter().find(|screen| screen.primary)).or_else(|| screens.first())
 }
 
+/// Whether the system moves a dragged window only when it is dropped, drawing
+/// an outline meanwhile: Windows with "Show window contents while dragging"
+/// turned off. The panel has no frame, so that outline is invisible and the
+/// app moves the panel itself.
+pub fn drag_shows_outline() -> bool {
+    #[cfg(windows)]
+    {
+        super::screens_windows::drag_shows_outline()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Where a window dragged by the pointer goes: it moves as far as the pointer
+/// did since the drag began. Physical pixels.
+pub fn dragged_to(window_start: (i32, i32), pointer_start: (f64, f64), pointer: (f64, f64)) -> (i32, i32) {
+    let moved = |start: i32, from: f64, to: f64| start + (to - from).round() as i32;
+    (moved(window_start.0, pointer_start.0, pointer.0), moved(window_start.1, pointer_start.1, pointer.1))
+}
+
 /// Top-left corner that centres a window of this size on the area.
 pub fn centred(area: &Area, width: u32, height: u32) -> (i32, i32) {
     let offset = |space: u32, size: u32| (space.saturating_sub(size) / 2) as i32;
@@ -365,6 +387,14 @@ mod tests {
         assert_eq!(output_of(&screen("Beyond TV"), &outputs).map(|o| o.id.as_str()), Some("Beyond TV (3- High Definition Audio Device)"));
         assert!(output_of(&screen("DELL P2419H"), &outputs).is_none());
         assert!(output_of(&screen(""), &outputs).is_none());
+    }
+
+    #[test]
+    fn a_dragged_panel_moves_as_far_as_the_pointer() {
+        assert_eq!(dragged_to((100, 200), (150.0, 210.0), (150.0, 210.0)), (100, 200));
+        assert_eq!(dragged_to((100, 200), (150.0, 210.0), (400.5, 90.0)), (351, 80));
+        // Onto a monitor left of or above the main one, at negative coordinates.
+        assert_eq!(dragged_to((100, 200), (150.0, 210.0), (-900.0, -300.0)), (-950, -310));
     }
 
     #[test]

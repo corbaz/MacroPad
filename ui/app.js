@@ -1819,6 +1819,49 @@ document.addEventListener("pointerout", (event) => {
 for (const type of ["pointerdown", "wheel", "keydown"]) document.addEventListener(type, hideTip, true);
 window.addEventListener("blur", hideTip);
 
+// Moving the panel. Windows set not to show window contents while dragging
+// moves a window only when it is dropped and draws an outline meanwhile, which
+// a frameless panel does not show; there the panel follows the pointer itself.
+async function moveItselfWhenDragged() {
+  if (!(await invoke("panel_moves_itself").catch(() => false))) return;
+  const handle = document.getElementById("window-move");
+  handle.removeAttribute("data-tauri-drag-region");
+  let dragging = false;
+  let busy = false;
+  let pending = false;
+  const follow = async () => {
+    if (busy) {
+      pending = true;
+      return;
+    }
+    busy = true;
+    do {
+      pending = false;
+      await invoke("panel_drag_move").catch(() => {});
+    } while (pending && dragging);
+    busy = false;
+  };
+  handle.addEventListener("pointerdown", async (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    handle.setPointerCapture(event.pointerId);
+    dragging = true;
+    await invoke("panel_drag_start").catch(() => (dragging = false));
+  });
+  handle.addEventListener("pointermove", () => {
+    if (dragging) follow();
+  });
+  const stop = () => {
+    if (!dragging) return;
+    dragging = false;
+    invoke("panel_drag_end").catch(() => {});
+  };
+  handle.addEventListener("pointerup", stop);
+  handle.addEventListener("pointercancel", stop);
+  handle.addEventListener("lostpointercapture", stop);
+}
+moveItselfWhenDragged();
+
 // A double click on the title strip would maximize the fixed-size panel; only dragging is wanted.
 for (const type of ["mousedown", "mouseup"]) {
   document.querySelector(".brand").addEventListener(type, (event) => {
