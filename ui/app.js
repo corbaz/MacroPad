@@ -1071,7 +1071,9 @@ function makeReorderable(key, slot) {
     if (!start.dragging && Math.hypot(dx, dy) < 6) return;
     start.dragging = true;
     key.classList.add("is-dragging");
-    key.style.transform = `translate(${dx}px, ${dy}px)`;
+    // Smaller and see-through while it travels, so the place it would land
+    // on stays visible under it.
+    key.style.transform = `translate(${dx}px, ${dy}px) scale(0.72)`;
     const under = keyAtPoint(event.clientX, event.clientY);
     const next = under && under !== key ? under : null;
     if (next !== target) {
