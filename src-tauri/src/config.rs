@@ -38,8 +38,11 @@ fn is_renamable(id: &str) -> bool {
     TABS.iter().any(|(tab, _)| *tab == id && *tab != "config")
 }
 
-/// Keys on the Home tab: three columns by two rows, above the audio knobs.
-pub const HOME_SLOTS: usize = 6;
+/// Columns of the Home keys, above the audio knobs.
+pub const HOME_COLUMNS: usize = 5;
+
+/// Keys on the Home tab: five columns by two rows.
+pub const HOME_SLOTS: usize = HOME_COLUMNS * 2;
 
 /// The first keys of Home are the audio keys, which can never be cleared.
 pub const HOME_AUDIO_KEYS: usize = 3;
@@ -51,11 +54,14 @@ pub const GRID_COLUMNS: usize = 5;
 pub const GRID_SLOTS: usize = GRID_COLUMNS * GRID_COLUMNS;
 
 /// Version of the configuration file. Version 1 laid the key tabs out on four
-/// columns; version 2 uses five.
-pub const SCHEMA: u32 = 2;
+/// columns and version 2 on five; version 3 gives Home five columns too.
+pub const SCHEMA: u32 = 3;
 
 /// Columns of the key grid in configuration version 1.
 const SCHEMA_1_COLUMNS: usize = 4;
+
+/// Columns of Home up to configuration version 2.
+const SCHEMA_2_HOME_COLUMNS: usize = 3;
 
 /// Number of keys the given tab holds.
 pub fn slots_for(tab: &str) -> usize {
@@ -213,14 +219,21 @@ impl Config {
     }
 
     /// Brings a configuration written by an earlier build up to `SCHEMA`. The
-    /// four-column grid became five columns: every key keeps its row and column.
+    /// grids grew wider, so every key keeps its row and column: the key tabs
+    /// went from four columns to five, then Home from three to five.
     fn upgrade(&mut self) {
+        let widen = |slot: usize, from: usize, to: usize| (slot / from) * to + slot % from;
         if self.schema == 1 {
             for button in self.buttons.iter_mut().filter(|b| b.tab != "home") {
-                let (row, column) = (button.slot / SCHEMA_1_COLUMNS, button.slot % SCHEMA_1_COLUMNS);
-                button.slot = row * GRID_COLUMNS + column;
+                button.slot = widen(button.slot, SCHEMA_1_COLUMNS, GRID_COLUMNS);
             }
             self.schema = 2;
+        }
+        if self.schema == 2 {
+            for button in self.buttons.iter_mut().filter(|b| b.tab == "home") {
+                button.slot = widen(button.slot, SCHEMA_2_HOME_COLUMNS, HOME_COLUMNS);
+            }
+            self.schema = 3;
         }
     }
 
@@ -544,16 +557,16 @@ mod tests {
     }
 
     #[test]
-    fn home_has_six_keys_and_every_other_tab_a_five_by_five_grid() {
-        assert_eq!(slots_for("home"), 6);
+    fn home_has_ten_keys_and_every_other_tab_a_five_by_five_grid() {
+        assert_eq!(slots_for("home"), 10);
         assert_eq!(slots_for("internet"), 25);
         assert_eq!(slots_for("system"), 25);
         let mut config = Config::default_config();
         assert!(config.set_button(button("internet", 24, Action::Mute)).is_ok());
         assert!(config.set_button(button("system", 24, Action::Mute)).is_ok());
         assert!(config.set_button(button("internet", 25, Action::Mute)).is_err());
-        assert!(config.set_button(button("home", 5, Action::Mute)).is_ok());
-        assert!(config.set_button(button("home", 6, Action::Mute)).is_err());
+        assert!(config.set_button(button("home", 9, Action::Mute)).is_ok());
+        assert!(config.set_button(button("home", 10, Action::Mute)).is_err());
     }
 
     #[test]
@@ -600,7 +613,7 @@ mod tests {
         let config = Config::default_config();
         let raw = toml::to_string_pretty(&config).unwrap();
         assert!(!raw.contains("tab_names"));
-        let loaded: Config = toml::from_str("schema = 2\n").unwrap();
+        let loaded: Config = toml::from_str("schema = 3\n").unwrap();
         assert!(loaded.validate().is_ok());
         assert!(toml::from_str::<Config>("schema = 1\n[tab_names]\nnowhere = \"X\"\n").unwrap().validate().is_err());
     }
@@ -631,11 +644,30 @@ mod tests {
         assert_eq!(config.button("internet", 3).unwrap().title, "internet 3");
         assert_eq!(config.button("internet", 6).unwrap().title, "internet 5");
         assert_eq!(config.button("custom2", 18).unwrap().title, "custom2 15");
-        // Home keeps its own three by two layout.
-        assert_eq!(config.button("home", 4).unwrap().title, "home 4");
+        // Home went from three columns to five: row 1 column 1.
+        assert_eq!(config.button("home", 6).unwrap().title, "home 4");
         // Saved and loaded again, nothing moves a second time.
         config.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), config);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn keys_saved_on_the_three_column_home_keep_their_row_and_column() {
+        let dir = std::env::temp_dir().join(format!("macropad-home-five-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        let key = |tab: &str, slot: usize| format!("[[buttons]]\ntab = \"{tab}\"\nslot = {slot}\ntitle = \"{tab} {slot}\"\n[buttons.action]\ntype = \"mute\"\n");
+        let old = format!("schema = 2\n{}{}{}{}", key("home", 0), key("home", 2), key("home", 3), key("internet", 7));
+        std::fs::write(&path, old).unwrap();
+        let config = Config::load(&path).expect("a config of the 3 x 2 Home still loads");
+        assert_eq!(config.schema, SCHEMA);
+        // The audio keys of the first row stay first; the second row moves to slot 5.
+        assert_eq!(config.button("home", 0).unwrap().title, "home 0");
+        assert_eq!(config.button("home", 2).unwrap().title, "home 2");
+        assert_eq!(config.button("home", 5).unwrap().title, "home 3");
+        // The other tabs were already five wide.
+        assert_eq!(config.button("internet", 7).unwrap().title, "internet 7");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -786,7 +818,7 @@ mod tests {
 
     #[test]
     fn unknown_schema_is_rejected() {
-        let raw = "schema = 3\n";
+        let raw = "schema = 4\n";
         let result = toml::from_str::<Config>(raw).unwrap().validate();
         assert!(result.is_err());
     }

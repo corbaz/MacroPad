@@ -12,7 +12,7 @@ function createPreviewBridge() {
   const preview = {
     version: "preview",
     tabs: [
-      ["home", "Home", 6],
+      ["home", "Home", 10],
       ["favorites", "Favorites", 25],
       ["internet", "Internet", 25],
       ["system", "System", 25],
