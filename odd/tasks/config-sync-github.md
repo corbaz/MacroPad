@@ -19,7 +19,7 @@ Branch: `main` (repository policy: commits go straight to main). Delivery: `ask-
 | ID | Specs | Route | Status | Evidence |
 | -- | ----- | ----- | ------ | -------- |
 | T1 | S4, S5, S7 | inline | done | shared document model and the mapping to and from the local config, pure and tested |
-| T2 | S1, S6 | inline | pending | GitHub store: read and write `config.json` through the contents API with the `gh` token |
+| T2 | S1, S6 | inline | done | GitHub store: read and write `config.json` through the contents API with the `gh` token |
 | T3 | S2, S3 | inline | pending | push after each save, pull on start, on show and every minute; web keys refetch their preview |
 | T4 | S4 | inline | pending | UI: a key without a program for this OS; sync status in the footer |
 | T5 | S1 | inline | pending | create the private repository; docs in AGENTS.md; build both apps |

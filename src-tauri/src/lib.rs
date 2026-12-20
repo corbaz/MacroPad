@@ -5,6 +5,7 @@ mod drop_resolve;
 mod dsp;
 mod platform;
 mod sync;
+mod sync_github;
 mod web_preview;
 
 use config::{Action, Button, Config, Theme};
