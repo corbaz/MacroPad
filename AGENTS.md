@@ -47,8 +47,8 @@ The version is the build time in Argentina (UTC-3), formatted `yyyy.MMdd.HHmm`
 ## Tabs
 
 1. **Principal** — audio: volume 0–10, mute, current output.
-   The top strip also holds a volume slider and a mute button, on every tab;
-   they drive whichever output is in use.
+   Home shows its keys under the tabs, then the display; its enhancer row holds a volume slider and a mute button
+   beside the boost, and they drive whichever output is in use.
 2. **Internet** — browsers and web apps.
 3. **Sistema** — system applications, depending on the OS.
 4. **Macros** — sequences of actions (later stage).

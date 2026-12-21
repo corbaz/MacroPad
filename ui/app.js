@@ -175,20 +175,20 @@ function render() {
   document.getElementById("footer-hint").textContent = HINTS[currentTab] ?? HINTS.internet;
 }
 
-// The volume slider on the top strip: always at hand, on every tab, and it
-// drives whichever output is in use.
-function renderTopVolume() {
+// The volume slider beside the enhancer boost: it drives whichever output is
+// in use.
+function renderQuickVolume() {
   const { steps, muted } = state.audio;
-  const slider = document.getElementById("top-volume-slider");
+  const slider = document.getElementById("quick-volume-slider");
   if (document.activeElement !== slider || !slider.matches(":active")) slider.value = String(steps);
   slider.style.setProperty("--fill", `${(steps / VOLUME_STEPS) * 100}%`);
-  document.getElementById("top-volume-value").textContent = muted ? "0" : String(steps);
-  document.getElementById("top-volume").classList.toggle("is-muted", muted);
-  document.getElementById("top-volume-speaker").title = muted ? "Unmute" : "Mute";
+  document.getElementById("quick-volume-value").textContent = muted ? "0" : String(steps);
+  document.getElementById("quick-volume").classList.toggle("is-muted", muted);
+  document.getElementById("quick-volume-speaker").title = muted ? "Unmute" : "Mute";
 }
 
 function renderScreen() {
-  renderTopVolume();
+  renderQuickVolume();
   const { steps, muted, outputs } = state.audio;
   const meter = document.getElementById("meter");
   meter.replaceChildren(
@@ -219,6 +219,8 @@ function renderScreen() {
   screen.classList.toggle("is-muted", muted);
   // The display belongs to the audio panel, so only Home shows it.
   screen.hidden = currentTab !== "home";
+  // Home shows its keys right under the tabs, and the display below them.
+  document.getElementById("deck").classList.toggle("is-home", currentTab === "home");
   screen.classList.toggle("show-routing", currentTab === "home");
   // While the enhancer runs, the system plays into the cable; the list shows
   // the real device the enhanced sound goes to instead.
@@ -296,10 +298,11 @@ const PRESET_LABELS = {
 function renderEnhancer() {
   const panel = document.getElementById("enhancer");
   const info = state.enhancer;
-  if (!info) {
-    panel.replaceChildren();
-    return;
-  }
+  // The volume slider lives in this row too and is never rebuilt, so a drag
+  // on it survives the redraws its own volume changes cause.
+  const slider = document.getElementById("quick-volume");
+  for (const child of [...panel.children]) if (child !== slider) child.remove();
+  if (!info) return;
   const settings = info.settings;
   const apply = (change) => run("set_enhancer", { settings: { ...settings, ...change } });
 
@@ -335,9 +338,11 @@ function renderEnhancer() {
   preset.title = "Curva de ecualización de 10 bandas (las de Winamp y VLC)";
   preset.addEventListener("change", () => apply({ preset: preset.value }));
 
-  // First line: switch and boost; second line: the presets. Dimmed while off.
+  // First line: switch, boost and volume; second line: the presets. Dimmed while off.
   for (const group of [boost, preset]) group.classList.toggle("is-off", !settings.enabled);
-  panel.replaceChildren(power, boost, preset);
+  panel.insertBefore(power, slider);
+  panel.insertBefore(boost, slider);
+  panel.append(preset);
 }
 
 function renderRouting(listId, group, devices, command, emptyText) {
@@ -1741,8 +1746,8 @@ listen("pad://audio-changed", (event) => {
 });
 
 document.getElementById("speaker").addEventListener("click", toggleMute);
-document.getElementById("top-volume-speaker").addEventListener("click", toggleMute);
-document.getElementById("top-volume-slider").addEventListener("input", (event) => {
+document.getElementById("quick-volume-speaker").addEventListener("click", toggleMute);
+document.getElementById("quick-volume-slider").addEventListener("input", (event) => {
   const slider = event.target;
   slider.style.setProperty("--fill", `${(Number(slider.value) / VOLUME_STEPS) * 100}%`);
   setVolume(Number(slider.value));
