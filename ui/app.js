@@ -371,7 +371,7 @@ function renderRouting(listId, group, devices, command, emptyText) {
           for (const other of devices) other.is_default = other.id === device.id;
           // With the enhancer on, the chosen output is where its sound goes.
           const enhancer = state.enhancer?.settings;
-          if (group === "output" && enhancer?.enabled) enhancer.output = device.id;
+          if (group === "output" && enhancer?.enabled) Object.assign(enhancer, { output: device.id, output_name: device.name });
           renderScreen();
         } catch (error) {
           show(String(error), true);

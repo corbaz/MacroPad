@@ -640,6 +640,35 @@ mod tests {
     }
 
     #[test]
+    fn changing_the_preset_keeps_the_output_chosen_in_the_list() {
+        // The owner moved the enhanced sound from the earphones to the headset;
+        // the panel still holds the earphones' name when it sends Techno.
+        let stored = crate::dsp::Settings {
+            enabled: true,
+            output: "g432".into(),
+            output_name: "Altavoces (G432 Gaming Headset)".into(),
+            preset: "party".into(),
+            ..Default::default()
+        };
+        let sent = crate::dsp::Settings { output_name: "Auriculares (Redmi AirDots_L)".into(), preset: "techno".into(), ..stored.clone() };
+        let applied = requested_enhancer(&stored, sent);
+        assert_eq!((applied.output.as_str(), applied.output_name.as_str()), ("g432", "Altavoces (G432 Gaming Headset)"));
+        assert_eq!(applied.preset, "techno");
+
+        let outputs = [
+            device("cable", &format!("{} (virtual cable)", platform::enhancer::CABLE_PLAYBACK), true),
+            device("g432", "Altavoces (G432 Gaming Headset)", false),
+            device("redmi", "Auriculares (Redmi AirDots_L)", false),
+        ];
+        assert_eq!(route(&outputs, &applied).unwrap().output.id, "g432");
+
+        // Turning it on still takes the output the panel names.
+        let off = crate::dsp::Settings { enabled: false, ..stored };
+        let on = crate::dsp::Settings { enabled: true, output: "redmi".into(), output_name: "Auriculares (Redmi AirDots_L)".into(), ..off.clone() };
+        assert_eq!(requested_enhancer(&off, on).output, "redmi");
+    }
+
+    #[test]
     fn dropping_an_unsupported_file_leaves_the_key_alone() {
         let mut app = temp_app("bad");
         let folder = app.icons_dir.parent().unwrap().to_path_buf();
@@ -935,7 +964,22 @@ fn apply_enhancer(app: &mut App, settings: crate::dsp::Settings) -> Result<AppSt
 
 #[tauri::command]
 fn set_enhancer(state: tauri::State<'_, Shared>, settings: crate::dsp::Settings) -> Result<AppState, String> {
-    with_app(state, |app| apply_enhancer(app, settings))
+    with_app(state, |app| {
+        let settings = requested_enhancer(&app.config.enhancer, settings);
+        apply_enhancer(app, settings)
+    })
+}
+
+/// The panel sends its whole copy of the settings with every change, and its
+/// output may be stale: choosing an output goes through `set_output`. While
+/// the enhancer runs, a preset, boost or balance change keeps the stored
+/// output; turning it on takes the one the panel names.
+fn requested_enhancer(stored: &crate::dsp::Settings, sent: crate::dsp::Settings) -> crate::dsp::Settings {
+    if stored.enabled && sent.enabled {
+        crate::dsp::Settings { output: stored.output.clone(), output_name: stored.output_name.clone(), ..sent }
+    } else {
+        sent
+    }
 }
 
 /// Stops the enhancer and returns the system sound to the real output, leaving
