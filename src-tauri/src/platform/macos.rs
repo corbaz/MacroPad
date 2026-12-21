@@ -90,6 +90,12 @@ const fn four_cc(code: &[u8; 4]) -> u32 {
 
 pub struct PlatformAudio;
 
+/// macOS lists a Bluetooth headset microphone as soon as the headset is on, so
+/// there is nothing to connect.
+pub fn connect_microphone(_id: &str) -> std::io::Result<()> {
+    Ok(())
+}
+
 fn address(selector: u32, scope: u32, element: u32) -> AudioObjectPropertyAddress {
     AudioObjectPropertyAddress { selector, scope, element }
 }

@@ -960,15 +960,25 @@ async fn test_output(id: String, name: String) -> Result<(), String> {
 /// making it the default.
 #[tauri::command]
 async fn test_input(id: String, name: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || platform::sound_test::record_and_play_back(&id, &name))
+    tauri::async_runtime::spawn_blocking(move || {
+        platform::connect_microphone(&id)?;
+        platform::sound_test::record_and_play_back(&id, &name)
+    })
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())
 }
 
-/// Makes the given microphone the system default.
+/// Makes the given microphone the system default. A headset microphone the
+/// system left disconnected is connected first, off the window thread and
+/// without holding the app state, since that takes a second or two.
 #[tauri::command]
-fn set_input(state: tauri::State<'_, Shared>, id: String) -> Result<(), String> {
+async fn set_input(state: tauri::State<'_, Shared>, id: String) -> Result<(), String> {
+    let wanted = id.clone();
+    tauri::async_runtime::spawn_blocking(move || platform::connect_microphone(&wanted))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
     with_app(state, |app| app.audio.set_default_input(&id).map_err(|e| e.to_string()))
 }
 

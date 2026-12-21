@@ -2,8 +2,10 @@
 
 use super::{scalar_from_steps, steps_from_scalar, AudioState, AudioDevice, SystemAudio};
 use std::io::{Error, ErrorKind};
-use windows::core::{PCWSTR, PWSTR, Result};
+use windows::core::{GUID, PCWSTR, PWSTR, Result};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+use windows::Win32::Foundation::PROPERTYKEY;
+use windows::Win32::Media::KernelStreaming::{IKsControl, KSIDENTIFIER, KSIDENTIFIER_0_0, KSPROPERTY_TYPE_GET};
 use windows::Win32::Media::Audio::*;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::System::Com::*;
@@ -129,6 +131,8 @@ impl SystemAudio for PlatformAudio {
     }
 
     fn set_default_input(&self, id: &str) -> std::io::Result<()> {
+        // A headset microphone Windows left disconnected is connected first.
+        connect_microphone(id)?;
         // A recording device id carries its own direction, so the same call applies.
         set_default_endpoint(id)
     }
@@ -162,8 +166,76 @@ impl SystemAudio for PlatformAudio {
     }
 }
 
-/// Lists the active devices of one direction (`eRender` for outputs, `eCapture`
-/// for microphones) and marks the system default.
+/// Groups the endpoints of one physical device: a Bluetooth headset's stereo
+/// output and its hands-free microphone share it.
+const PKEY_DEVICE_CONTAINER_ID: PROPERTYKEY =
+    PROPERTYKEY { fmtid: GUID::from_u128(0x8c7e_d206_3f8a_4827_b3ab_ae9e_1fae_fc6c), pid: 2 };
+
+unsafe fn container(device: &IMMDevice) -> Option<GUID> {
+    const VT_CLSID: u16 = 72;
+    let value = device.OpenPropertyStore(STGM_READ).ok()?.GetValue(&PKEY_DEVICE_CONTAINER_ID).ok()?;
+    let inner = &value.Anonymous.Anonymous;
+    (inner.vt.0 == VT_CLSID && !inner.Anonymous.puuid.is_null()).then(|| *inner.Anonymous.puuid)
+}
+
+/// The driver device behind an endpoint, and its id.
+unsafe fn driver(device: &IMMDevice) -> Result<(IMMDevice, String)> {
+    let topology: IDeviceTopology = device.Activate(CLSCTX_ALL, None)?;
+    let raw = topology.GetConnector(0)?.GetDeviceIdConnectedTo()?;
+    let id = pwstr_to_string(raw);
+    CoTaskMemFree(Some(raw.0 as *const _));
+    let wide: Vec<u16> = id.encode_utf16().chain(Some(0)).collect();
+    Ok((enumerator()?.GetDevice(PCWSTR(wide.as_ptr()))?, id))
+}
+
+/// A Bluetooth headset carries its microphone in the hands-free profile, which
+/// Windows often leaves disconnected while the stereo profile plays: the
+/// microphone then shows as unplugged although the headset is on. It counts as
+/// available when the headset's output is playing.
+unsafe fn sleeping_headset_mic(device: &IMMDevice, playing: &[GUID]) -> bool {
+    container(device).is_some_and(|id| playing.contains(&id))
+        && driver(device).is_ok_and(|(_, id)| id.to_ascii_lowercase().contains("bthhfenum"))
+}
+
+/// Asks the Bluetooth driver to connect the hands-free profile again, the call
+/// behind "Connect" in the classic Sound control panel.
+unsafe fn reconnect(device: &IMMDevice) -> Result<()> {
+    const KSPROPSETID_BT_AUDIO: GUID = GUID::from_u128(0x7fa0_6c40_b8f6_4c7e_8556_e8c3_3a12_e54d);
+    const KSPROPERTY_ONESHOT_RECONNECT: u32 = 0;
+    let control: IKsControl = driver(device)?.0.Activate(CLSCTX_ALL, None)?;
+    let mut property = KSIDENTIFIER::default();
+    property.Anonymous.Anonymous =
+        KSIDENTIFIER_0_0 { Set: KSPROPSETID_BT_AUDIO, Id: KSPROPERTY_ONESHOT_RECONNECT, Flags: KSPROPERTY_TYPE_GET };
+    let mut returned = 0;
+    control.KsProperty(&property, std::mem::size_of::<KSIDENTIFIER>() as u32, std::ptr::null_mut(), 0, &mut returned)
+}
+
+/// Connects a microphone that is listed but not yet connected, and waits until
+/// Windows reports it ready. An active microphone is left alone.
+pub fn connect_microphone(id: &str) -> std::io::Result<()> {
+    unsafe {
+        let wide: Vec<u16> = id.encode_utf16().chain(Some(0)).collect();
+        let device = enumerator()
+            .and_then(|e| e.GetDevice(PCWSTR(wide.as_ptr())))
+            .map_err(|e| io_err("microphone not found", e))?;
+        let active = |device: &IMMDevice| device.GetState().is_ok_and(|state| state == DEVICE_STATE_ACTIVE);
+        if active(&device) {
+            return Ok(());
+        }
+        reconnect(&device).map_err(|e| io_err("could not connect the headset microphone", e))?;
+        for _ in 0..50 {
+            if active(&device) {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        Err(io_err("the headset microphone did not connect", "is the headset on and paired?"))
+    }
+}
+
+/// Lists the devices of one direction (`eRender` for outputs, `eCapture` for
+/// microphones) and marks the system default. Microphones include the ones of
+/// Bluetooth headsets Windows has not connected yet.
 unsafe fn devices(flow: EDataFlow) -> Result<Vec<AudioDevice>> {
     let enumerator = enumerator()?;
     let default_id = enumerator
@@ -171,10 +243,19 @@ unsafe fn devices(flow: EDataFlow) -> Result<Vec<AudioDevice>> {
         .and_then(|d| d.GetId())
         .map(pwstr_to_string)
         .unwrap_or_default();
-    let endpoints = enumerator.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)?;
+    let wanted = if flow == eCapture { DEVICE_STATE(DEVICE_STATE_ACTIVE.0 | DEVICE_STATE_UNPLUGGED.0) } else { DEVICE_STATE_ACTIVE };
+    let endpoints = enumerator.EnumAudioEndpoints(flow, wanted)?;
+    let mut playing: Option<Vec<GUID>> = None;
     let mut list = Vec::new();
     for index in 0..endpoints.GetCount()? {
         let Ok(device) = endpoints.Item(index) else { continue };
+        if device.GetState().is_ok_and(|state| state != DEVICE_STATE_ACTIVE) {
+            // The containers of the outputs in use, read once and only when needed.
+            let playing = playing.get_or_insert_with(|| active_containers(&enumerator, eRender));
+            if !sleeping_headset_mic(&device, playing) {
+                continue;
+            }
+        }
         let Ok(raw_id) = device.GetId() else { continue };
         let id = pwstr_to_string(raw_id);
         let name = device
@@ -187,6 +268,14 @@ unsafe fn devices(flow: EDataFlow) -> Result<Vec<AudioDevice>> {
         list.push(AudioDevice { is_default: id == default_id, id, name });
     }
     Ok(list)
+}
+
+unsafe fn active_containers(enumerator: &IMMDeviceEnumerator, flow: EDataFlow) -> Vec<GUID> {
+    let Ok(endpoints) = enumerator.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE) else { return Vec::new() };
+    (0..endpoints.GetCount().unwrap_or(0))
+        .filter_map(|index| endpoints.Item(index).ok())
+        .filter_map(|device| container(&device))
+        .collect()
 }
 
 /// Switches the default output device.
@@ -278,6 +367,23 @@ mod tests {
         let output_ids: Vec<&str> = state.outputs.iter().map(|d| d.id.as_str()).collect();
         assert!(state.inputs.iter().all(|device| !output_ids.contains(&device.id.as_str())));
         eprintln!("{} microphone(s): {:?}", state.inputs.len(), state.inputs.iter().map(|d| &d.name).collect::<Vec<_>>());
+    }
+
+    /// Run by hand with a Bluetooth headset on whose microphone Windows left
+    /// disconnected: it must be listed, and choosing it connects it.
+    #[test]
+    #[ignore]
+    fn a_headset_microphone_left_disconnected_is_listed_and_connects() {
+        let audio = PlatformAudio::new().unwrap();
+        let before = audio.state().unwrap();
+        let state = |id: &str| unsafe {
+            let wide: Vec<u16> = id.encode_utf16().chain(Some(0)).collect();
+            enumerator().unwrap().GetDevice(PCWSTR(wide.as_ptr())).unwrap().GetState().unwrap()
+        };
+        let mic = before.inputs.iter().find(|d| state(&d.id) != DEVICE_STATE_ACTIVE).expect("no disconnected headset microphone listed");
+        eprintln!("listed: {}", mic.name);
+        connect_microphone(&mic.id).unwrap();
+        assert_eq!(state(&mic.id), DEVICE_STATE_ACTIVE);
     }
 
     /// Exercises the real Windows audio endpoints and leaves the volume as it found it.

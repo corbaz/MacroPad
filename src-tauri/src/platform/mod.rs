@@ -22,7 +22,7 @@ pub mod sys;
 #[path = "macos.rs"]
 pub mod sys;
 
-pub use sys::PlatformAudio;
+pub use sys::{connect_microphone, PlatformAudio};
 
 pub const VOLUME_STEPS: u8 = 10;
 

@@ -47,6 +47,8 @@ The version is the build time in Argentina (UTC-3), formatted `yyyy.MMdd.HHmm`
 ## Tabs
 
 1. **Principal** — audio: volume 0–10, mute, current output.
+   A Bluetooth headset microphone that Windows left disconnected is listed
+   and gets connected when chosen or tested.
    Home shows its keys under the tabs, then the display; its enhancer row holds a volume slider and a mute button
    beside the boost, and they drive whichever output is in use.
 2. **Internet** — browsers and web apps.
