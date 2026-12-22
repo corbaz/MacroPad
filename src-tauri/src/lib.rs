@@ -213,15 +213,24 @@ fn get_state(state: tauri::State<'_, Shared>) -> Result<AppState, String> {
 /// brings a copy of it and opens it here; its program is started over there.
 /// That work runs without holding the app state, so the panel stays usable.
 /// Returns a note for the owner when something happened on the other computer.
+/// A key that opened a window here (a program, a file, a link) puts the panel
+/// away so that window shows; a failure keeps it up to show the warning.
 #[tauri::command]
-async fn press_button(state: tauri::State<'_, Shared>, tab: String, slot: usize) -> Result<Option<String>, String> {
+async fn press_button(handle: AppHandle, state: tauri::State<'_, Shared>, tab: String, slot: usize) -> Result<Option<String>, String> {
     let shared = state.inner().clone();
-    let elsewhere = {
+    let (here, elsewhere) = {
         let mut app = shared.lock().map_err(|_| "internal state unavailable".to_string())?;
-        press(&mut app, &tab, slot)?
+        let here = app.config.button(&tab, slot).is_some_and(|b| opens_a_window_here(&b.action));
+        (here, press(&mut app, &tab, slot)?)
     };
-    let Some((title, elsewhere)) = elsewhere else { return Ok(None) };
-    tauri::async_runtime::spawn_blocking(move || match elsewhere {
+    let Some((title, elsewhere)) = elsewhere else {
+        if here {
+            hide(&handle);
+        }
+        return Ok(None);
+    };
+    let document = matches!(elsewhere, remote_file::Elsewhere::Document { .. });
+    let result = tauri::async_runtime::spawn_blocking(move || match elsewhere {
         remote_file::Elsewhere::Document { os, path } => {
             let local = remote_file::local_copy(&std::env::temp_dir().join("MacroPad").join("from the other computer"), &path);
             platform::peer::fetch(&remote_file::remote_path(&path), &local)
@@ -238,7 +247,22 @@ async fn press_button(state: tauri::State<'_, Shared>, tab: String, slot: usize)
         remote_file::Elsewhere::Nothing => Ok(None),
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    // A document brought from the other computer opened here too.
+    if document && result.is_ok() {
+        hide(&handle);
+    }
+    result
+}
+
+/// Whether a key opens a window on this computer: a program, file or folder of
+/// its own, or a link. Sound keys and programs of the other computer do not.
+fn opens_a_window_here(action: &Action) -> bool {
+    match action {
+        Action::Launch { target } => !target.trim().is_empty(),
+        Action::Url { .. } => true,
+        _ => false,
+    }
 }
 
 /// The program a key opens that it can also close: the other system and the
@@ -1009,6 +1033,16 @@ mod tests {
         assert_eq!(closable_program(&key(r"D:\", None)), None);
         let url = Button { action: Action::Url { url: "https://example.com".into() }, ..key("", None) };
         assert_eq!(closable_program(&url), None);
+    }
+
+    #[test]
+    fn keys_that_open_a_window_here_put_the_panel_away() {
+        assert!(opens_a_window_here(&Action::Launch { target: r"C:\Windows\notepad.exe".into() }));
+        assert!(opens_a_window_here(&Action::Url { url: "https://example.com".into() }));
+        // A program of the other computer opens over there.
+        assert!(!opens_a_window_here(&Action::Launch { target: " ".into() }));
+        assert!(!opens_a_window_here(&Action::VolumeUp));
+        assert!(!opens_a_window_here(&Action::Mute));
     }
 
     #[test]

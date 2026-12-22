@@ -68,6 +68,8 @@ Every tab but Config and Favorites (which wears a yellow star) can be renamed
 in `[tab_names]` of the config, and an empty name restores the default.
 
 Every key is configurable. A key shows the application icon with its name below.
+The panel stays on top of other windows; a key that opens a program, file,
+folder or link on this computer puts it away to the tray so that window shows.
 A key that opens a program (`.exe`, a shortcut to one, a Mac `.app`) has a
 power button that closes it if it is open, on the computer that runs it: here,
 or the other computer over SSH for a program of the other system.
