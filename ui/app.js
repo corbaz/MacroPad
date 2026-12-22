@@ -472,7 +472,7 @@ const TOOL_ICONS = {
   unlocked: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>',
   clear: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',
-  close: '<path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
 };
 
 // Closes the program a key opens, on whichever computer runs it.
@@ -481,8 +481,8 @@ async function closeApp(tab, slot) {
   if (typeof note === "string") show(note);
 }
 
-/// The star in the bottom left corner of a used key; padlock, copy, pencil,
-/// trash and power button in the top right one, small enough to stay inside the key. An active
+/// The star in the bottom right corner of a used key; padlock, copy, pencil,
+/// trash and close cross in the top right one, small enough to stay inside the key. An active
 /// star or closed padlock stays visible; the rest appear on hover.
 function keyTools(ref, button) {
   const star = document.createElement("div");
@@ -537,7 +537,7 @@ function keyTools(ref, button) {
       tool("clear", "clear", "Clear this key", false, () => run("clear_button", { tab: ref.tab, slot: ref.slot }, `Cleared "${button.title}"`)),
     );
   }
-  // The power button closes the row, right of the trash.
+  // The cross that closes the program ends the row, right of the trash.
   if (state.closable.includes(`${ref.tab}/${ref.slot}`)) {
     tools.append(tool("close", "close", `Close ${button.title} if it is open`, false, () => closeApp(ref.tab, ref.slot)));
   }

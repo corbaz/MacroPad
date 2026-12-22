@@ -2500,8 +2500,8 @@ body {
 .key-tools.key-tools-star {
   top: auto;
   bottom: 7px;
-  left: 7px;
-  right: auto;
+  left: auto;
+  right: 7px;
 }
 
 .key-tools.key-tools-corner {
