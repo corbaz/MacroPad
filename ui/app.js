@@ -436,11 +436,9 @@ function renderTabs() {
     );
     return line;
   };
-  // Config closes the second row, after the custom panels.
-  tabs.replaceChildren(
-    row(state.tabs.filter((tab) => !tab.custom && tab.id !== "config")),
-    row(state.tabs.filter((tab) => tab.custom || tab.id === "config")),
-  );
+  // Two rows of six, in order: the first custom panel closes the top row and
+  // Config, the last tab of all, closes the bottom one.
+  tabs.replaceChildren(row(state.tabs.slice(0, 6)), row(state.tabs.slice(6)));
 }
 
 // A tab's name; an unnamed custom tab shows its number instead ("Panel 7"
