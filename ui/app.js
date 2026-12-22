@@ -70,7 +70,14 @@ function createPreviewBridge() {
         return preview;
       }
       if (command === "set_balance" || command === "set_mic_volume") return null;
-      if (command === "transfer_button") return { state: preview, slot: 3 };
+      if (command === "transfer_button") {
+        const key = preview.buttons.find((b) => b.tab === args.tab && b.slot === args.slot);
+        const used = new Set(preview.buttons.filter((b) => b.tab === args.to).map((b) => b.slot));
+        const slot = [...Array(25).keys()].find((index) => !used.has(index));
+        if (args.keep) preview.buttons.push({ ...key, tab: args.to, slot });
+        else Object.assign(key, { tab: args.to, slot });
+        return { state: preview, slot };
+      }
       if (command === "rename_tab") {
         const tab = preview.tabs.find((item) => item.id === args.tab);
         tab.label = args.name || tab.default_label;
@@ -603,7 +610,7 @@ function keyElement(position) {
     }
     if (button) onKeyPressed(ref, key);
   });
-  if (button && currentTab !== "favorites") makeReorderable(key, slot);
+  if (button && currentTab !== "favorites") makeDraggable(key, currentTab, slot, true);
   socket.append(key);
   if (button) socket.append(keyTools(ref, button));
   else if (ref && currentTab !== "favorites" && currentTab !== "config") socket.append(recordTool(ref, key));
@@ -1084,12 +1091,14 @@ function makeRotary(knob) {
 }
 
 // Dragging a key with the mouse onto another position moves it there; the keys
-// in between shift over, so the grid is reordered rather than swapped.
-function makeReorderable(key, slot) {
+// in between shift over, so the grid is reordered rather than swapped. Dropped
+// on another panel's tab, it moves to that panel's first free key. `reorder`
+// is off for the Config miniatures, which only move to another panel.
+function makeDraggable(key, tab, slot, reorder) {
   let start = null;
   let target = null;
   const clearTarget = () => {
-    target?.classList.remove("is-reorder-target");
+    target?.classList.remove("is-reorder-target", "is-drop-target");
     target = null;
   };
   key.addEventListener("pointerdown", (event) => {
@@ -1107,27 +1116,31 @@ function makeReorderable(key, slot) {
     // Smaller and see-through while it travels, so the place it would land
     // on stays visible under it.
     key.style.transform = `translate(${dx}px, ${dy}px) scale(0.72)`;
-    const under = keyAtPoint(event.clientX, event.clientY);
-    const next = under && under !== key ? under : null;
+    const onTab = keyTabAt(event.clientX, event.clientY);
+    const panel = onTab?.accepts && onTab.tab !== tab ? onTab.element : null;
+    const under = !panel && reorder ? keyAtPoint(event.clientX, event.clientY) : null;
+    const next = panel ?? (under && under !== key ? under : null);
     if (next !== target) {
       clearTarget();
       target = next;
-      target?.classList.add("is-reorder-target");
+      target?.classList.add(panel ? "is-drop-target" : "is-reorder-target");
     }
   });
   const finish = async () => {
     if (!start) return;
     const wasDragging = start.dragging;
-    const to = target ? Number(target.dataset.slot) : null;
+    const panel = target?.dataset.slot === undefined ? target?.dataset.tab : undefined;
+    const to = target && !panel ? Number(target.dataset.slot) : null;
     start = null;
     clearTarget();
     key.classList.remove("is-dragging");
     key.style.transform = "";
     if (!wasDragging) return;
     key.dataset.dragged = "1";
+    if (panel) return moveKey(tab, slot, panel);
     if (to === null || to === slot) return;
     try {
-      Object.assign(state, await invoke("move_button", { tab: currentTab, from: slot, to }));
+      Object.assign(state, await invoke("move_button", { tab, from: slot, to }));
       renderBody();
     } catch (error) {
       show(String(error), true);
@@ -1173,14 +1186,43 @@ function dropTarget(x, y) {
   return body.querySelector(".key.is-empty");
 }
 
+// The tab button, or Config panel chip, under the pointer. `accepts` tells
+// whether its panel holds keys of its own: Favorites and Config do not.
+function keyTabAt(x, y) {
+  const element = document
+    .elementsFromPoint(x, y)
+    .find((item) => item.dataset?.tab && (item.classList.contains("tab") || item.classList.contains("panel-chip")));
+  if (!element) return null;
+  const tab = element.dataset.tab;
+  return { element, tab, accepts: tab !== "favorites" && tab !== "config" };
+}
+
+// Moves a key to the first free key of another panel and shows it there.
+async function moveKey(from, slot, to) {
+  try {
+    const result = await invoke("transfer_button", { tab: from, slot, to, keep: false });
+    Object.assign(state, result.state);
+    if (currentTab === "config") {
+      Object.assign(editing, { tab: to, view: to, slot: result.slot });
+      draft.key = null;
+    } else {
+      currentTab = to;
+    }
+    render();
+    show(`Moved "${buttonAt(to, result.slot)?.title}" to ${labelOf(to)}, key ${result.slot + 1}`);
+  } catch (error) {
+    show(String(error), true);
+  }
+}
+
 // A drop on a panel's tab button programs that panel's first empty key, from
 // whatever tab is showing. Favorites and Config hold no keys of their own.
 // `undefined` when the pointer is not on a tab button.
 function tabDropPlace(x, y) {
-  const button = document.elementsFromPoint(x, y).find((item) => item.classList?.contains("tab") && item.dataset.tab);
-  if (!button) return undefined;
-  const tab = button.dataset.tab;
-  if (tab === "favorites" || tab === "config") return { refused: true };
+  const onTab = keyTabAt(x, y);
+  if (!onTab) return undefined;
+  const { element: button, tab } = onTab;
+  if (!onTab.accepts) return { refused: true };
   const used = new Set(state.buttons.filter((key) => key.tab === tab).map((key) => key.slot));
   const slot = Array.from({ length: slotsOf(tab) }, (_, index) => index).find((index) => !used.has(index));
   return { element: button, tab, slot, onTab: true, full: slot === undefined };
@@ -1382,6 +1424,7 @@ function renderPanelBar() {
     const control = el("button", `panel-chip${tab.id === editing.view ? " is-active" : ""}${tab.label ? "" : " is-unnamed"}`);
     control.type = "button";
     control.innerHTML = tabMarkup(tab);
+    control.dataset.tab = tab.id;
     control.addEventListener("click", () => choosePanel(tab.id));
     return control;
   };
@@ -1529,10 +1572,13 @@ function canvasKey(tab, slot, position) {
     return choice;
   }
   choice.addEventListener("click", () => {
+    // The click that ends a drag onto another panel does not choose the key.
+    if (choice.dataset.dragged) return delete choice.dataset.dragged;
     Object.assign(editing, { tab, slot });
     draft.key = null;
     render();
   });
+  if (used) makeDraggable(choice, tab, slot, false);
   return choice;
 }
 

@@ -67,7 +67,8 @@ in `[tab_names]` of the config, and an empty name restores the default.
 
 Every key is configurable. A key shows the application icon with its name below.
 A link or shortcut dropped on a tab button goes to that panel's first empty key,
-and the panel is shown.
+and the panel is shown. A key dragged onto another panel's tab (or its chip in
+Config) moves to that panel's first empty key.
 
 ## Configuration
 
