@@ -1,7 +1,7 @@
 //! A key made on the owner's other computer may point at a file kept there.
 //! A document (a picture, a PDF, an Office file) is copied over SSH and opened
-//! with this computer's own viewer; a program of the other system cannot run
-//! here and is only named.
+//! with this computer's own viewer; a program of the other system is started
+//! on that computer.
 
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
@@ -82,6 +82,37 @@ pub fn local_copy(dir: &Path, path: &str) -> PathBuf {
     path.hash(&mut hasher);
     dir.join(format!("{:016x}", hasher.finish()))
         .join(file_name(path))
+}
+
+/// The app's folder on the computer running `os`, from the owner's home there,
+/// as `scp` reaches it: its configuration and its `icons/`.
+pub fn app_dir_on(os: &str) -> &'static str {
+    match os {
+        "windows" => "AppData/Roaming/MacroPad",
+        _ => "Library/Application Support/MacroPad",
+    }
+}
+
+/// What the computer running `os` is told over SSH to start `path` on its
+/// screen. `None` for a path that cannot be passed safely.
+///
+/// A program started from an SSH session on Windows runs where nobody sees it,
+/// so a scheduled task starts it in the owner's session and is then removed;
+/// its start time has already passed, so it never runs on its own.
+pub fn launch_command(os: &str, path: &str) -> Option<String> {
+    match os {
+        "windows" => {
+            // Windows paths never hold quotes; percent signs would expand.
+            if path.contains(['"', '%']) || path.trim().is_empty() {
+                return None;
+            }
+            Some(format!(
+                "schtasks /create /tn MacroPadOpen /tr \"cmd /c start \\\"\\\" \\\"{path}\\\"\" /sc once /st 00:00 /it /f >nul && \
+                 schtasks /run /tn MacroPadOpen >nul && ping -n 3 127.0.0.1 >nul & schtasks /delete /tn MacroPadOpen /f >nul"
+            ))
+        }
+        _ => (!path.trim().is_empty()).then(|| format!("open '{}'", path.replace('\'', "'\\''"))),
+    }
 }
 
 /// How the owner calls the computer that runs `os`.
@@ -179,5 +210,24 @@ mod tests {
             remote_path("/Users/jucorbaz/a.pdf"),
             "/Users/jucorbaz/a.pdf"
         );
+    }
+
+    #[test]
+    fn a_program_is_started_on_its_own_computer() {
+        let windows = launch_command("windows", r"C:\Program Files\My App\app.exe").unwrap();
+        assert!(windows.starts_with("schtasks /create /tn MacroPadOpen "), "{windows}");
+        assert!(windows.contains(r#"/tr "cmd /c start \"\" \"C:\Program Files\My App\app.exe\"""#), "{windows}");
+        assert!(windows.contains("/it"), "{windows}");
+        assert!(windows.ends_with("schtasks /delete /tn MacroPadOpen /f >nul"), "{windows}");
+        assert_eq!(launch_command("windows", r#"C:\a"b.exe"#), None);
+        assert_eq!(launch_command("windows", r"C:\%TEMP%\x.exe"), None);
+        assert_eq!(launch_command("macos", "/Applications/Rock 'n' Roll.app").unwrap(), r"open '/Applications/Rock '\''n'\'' Roll.app'");
+        assert_eq!(launch_command("macos", " "), None);
+    }
+
+    #[test]
+    fn the_app_folder_of_the_other_computer_is_reached_from_its_home() {
+        assert_eq!(app_dir_on("windows"), "AppData/Roaming/MacroPad");
+        assert_eq!(app_dir_on("macos"), "Library/Application Support/MacroPad");
     }
 }

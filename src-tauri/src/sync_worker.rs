@@ -3,7 +3,7 @@
 //! the repository once a minute, at start and whenever the panel opens, and
 //! takes a newer layout made on the other computer.
 
-use super::{apply_preview, diagnostics, fill_channel_names, store_icon, Shared};
+use super::{apply_preview, diagnostics, fill_channel_names, fill_pictures_from_other_computer, store_icon, Shared};
 use crate::config::Action;
 use crate::sync::{self, SharedLayout, Step, SyncState};
 use crate::sync_github::GitHub;
@@ -152,6 +152,7 @@ fn round(handle: &AppHandle, shared: &Shared, github: &mut Option<GitHub>, state
             let _ = handle.emit(STATE_CHANGED_EVENT, ());
             fill_pictures(shared);
             fill_channel_names(shared);
+            fill_pictures_from_other_computer(shared);
             let _ = handle.emit(STATE_CHANGED_EVENT, ());
             Ok(())
         }

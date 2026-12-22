@@ -10,12 +10,17 @@ Branch: main (owner's rule: commit and push straight to main). Delivery: single 
 - S3 — Documents too, both ways: "Lo mismo podría darse con los documentos de Word. PPT. Excel. PDF. Aunque estén En el disco de otro sistema. Los visores de. Por ejemplo, si estoy en la mac, lo pueden abrir. Y viceversa, por supuesto."
 - S4 — A program of the other system is not run: "estando en la Mac. Abre una cay. que es un programa The Windows. Me larga abajo un mensaje Como diciendo que este archivo para este sistema" — the warning says it is a program of the other system.
 - S5 — Access: the owner authorized the Mac to reach Windows over SSH ("si te autorizo").
+- S6 — Programs open on their own computer: "los exe de las app desde mac que lo abran igual pero sabiendo que la debe abrie en windows y viceversa" (replaces the S4 warning for programs).
+- S7 — Pictures travel: "y traer sus iconos" / "los .png o lo quese que tiene en windows su imagen poner en la mac su imagen minuatura y viceversa y no dar error" / "lo mismoen los config".
 
 ## Tasks
 
 - [x] T1 (S1) inline — centred red warning for errors. Commit 7aac7c1.
 - [x] T2 (S5) inline — Mac to Windows SSH. Already set up on the Mac (`Host windows`, key `id_ed25519_windows`); `scp` checked both ways with spaces in names. No change needed.
 - [x] T3 (S2, S3, S4) inline — press on a key without a program here: a document of the other OS is copied with `scp` (SSH hosts `mac` on Windows, `windows` on the Mac) to the temp folder and opened; a program of the other OS gives the S4 warning. Commit c2c07d0.
+
+- [ ] T4 (S6) inline — a program of the other OS is started there over SSH: `open` on the Mac; on Windows a scheduled task run in the owner's session (an SSH session has no desktop), deleted afterwards.
+- [ ] T5 (S7) inline — keys without a picture whose program or file lives on the other computer take the icon and thumbnail that computer already made, read from its config and `icons/` over `scp`; at start and after a shared layout is taken.
 
 ## Log
 

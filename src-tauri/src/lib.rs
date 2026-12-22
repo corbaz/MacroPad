@@ -189,29 +189,40 @@ fn get_state(state: tauri::State<'_, Shared>) -> Result<AppState, String> {
 }
 
 /// Runs a key. A key made on the other computer whose document is kept there
-/// brings a copy of it and opens it here; the copy runs without holding the
-/// app state, so the panel stays usable.
+/// brings a copy of it and opens it here; its program is started over there.
+/// That work runs without holding the app state, so the panel stays usable.
+/// Returns a note for the owner when something happened on the other computer.
 #[tauri::command]
-async fn press_button(state: tauri::State<'_, Shared>, tab: String, slot: usize) -> Result<(), String> {
+async fn press_button(state: tauri::State<'_, Shared>, tab: String, slot: usize) -> Result<Option<String>, String> {
     let shared = state.inner().clone();
-    let fetch = {
+    let elsewhere = {
         let mut app = shared.lock().map_err(|_| "internal state unavailable".to_string())?;
         press(&mut app, &tab, slot)?
     };
-    let Some((title, os, path)) = fetch else { return Ok(()) };
-    tauri::async_runtime::spawn_blocking(move || {
-        let local = remote_file::local_copy(&std::env::temp_dir().join("MacroPad").join("from the other computer"), &path);
-        platform::peer::fetch(&remote_file::remote_path(&path), &local)
-            .map_err(|e| format!("could not bring \"{title}\" from {}: {e}", remote_file::computer_name(&os)))?;
-        platform::launcher::open(&local.to_string_lossy()).map_err(|e| format!("could not open {}: {e}", local.display()))
+    let Some((title, elsewhere)) = elsewhere else { return Ok(None) };
+    tauri::async_runtime::spawn_blocking(move || match elsewhere {
+        remote_file::Elsewhere::Document { os, path } => {
+            let local = remote_file::local_copy(&std::env::temp_dir().join("MacroPad").join("from the other computer"), &path);
+            platform::peer::fetch(&remote_file::remote_path(&path), &local)
+                .map_err(|e| format!("could not bring \"{title}\" from {}: {e}", remote_file::computer_name(&os)))?;
+            platform::launcher::open(&local.to_string_lossy()).map_err(|e| format!("could not open {}: {e}", local.display()))?;
+            Ok(None)
+        }
+        remote_file::Elsewhere::Program { os, path } => {
+            let there = remote_file::computer_name(&os);
+            let line = remote_file::launch_command(&os, &path).ok_or_else(|| format!("\"{title}\" cannot be started on {there}: {path}"))?;
+            platform::peer::run(&line).map_err(|e| format!("could not open \"{title}\" on {there}: {e}"))?;
+            Ok(Some(format!("Opened \"{title}\" on {there}")))
+        }
+        remote_file::Elsewhere::Nothing => Ok(None),
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-/// Does what a key does here. Returns the title, system and path of a
-/// document that must first be copied from the other computer.
-fn press(app: &mut App, tab: &str, slot: usize) -> Result<Option<(String, String, String)>, String> {
+/// Does what a key does here. Returns the title and the document or program
+/// of a key whose work happens on the other computer.
+fn press(app: &mut App, tab: &str, slot: usize) -> Result<Option<(String, remote_file::Elsewhere)>, String> {
     let button = app
         .config
         .button(tab, slot)
@@ -219,12 +230,9 @@ fn press(app: &mut App, tab: &str, slot: usize) -> Result<Option<(String, String
         .ok_or_else(|| format!("no button is assigned to {tab}/{slot}"))?;
     let done = match &button.action {
         Action::Launch { target } if target.trim().is_empty() => match remote_file::elsewhere(&button.other_os) {
-            remote_file::Elsewhere::Document { os, path } => return Ok(Some((button.title, os, path))),
-            remote_file::Elsewhere::Program { os, .. } => Err(format!(
-                "\"{}\" opens a program of {}, which cannot run on this computer: drop one for this computer on the key or edit it",
-                button.title,
-                remote_file::computer_name(&os)
-            )),
+            elsewhere @ (remote_file::Elsewhere::Document { .. } | remote_file::Elsewhere::Program { .. }) => {
+                return Ok(Some((button.title, elsewhere)));
+            }
             remote_file::Elsewhere::Nothing => {
                 Err(format!("\"{}\" has no program on this computer yet: drop one on the key or edit it", button.title))
             }
@@ -325,6 +333,79 @@ fn apply_channel_name(app: &mut App, tab: &str, slot: usize, name: Option<String
     if app.config.set_button(button).is_ok() {
         let _ = app.config.save(&app.config_path);
     }
+}
+
+/// A key of this configuration made on the other computer, without a picture
+/// here: its tab, slot, the other system and its program or file there.
+fn keys_without_pictures_from_elsewhere(config: &Config) -> Vec<(String, usize, String, String)> {
+    config
+        .buttons
+        .iter()
+        .filter(|b| b.icon.is_none() && b.background.is_none())
+        .filter(|b| matches!(&b.action, Action::Launch { target } if target.trim().is_empty()))
+        .filter_map(|b| b.other_os.iter().find(|(_, path)| !path.trim().is_empty()).map(|(os, path)| (b.tab.clone(), b.slot, os.clone(), path.clone())))
+        .collect()
+}
+
+/// The pictures (icon, background) the other computer's configuration gives
+/// the key that opens `path`: the one in the same place first, else any key
+/// with that program or file.
+fn their_pictures(theirs: &Config, tab: &str, slot: usize, path: &str) -> (Option<String>, Option<String>) {
+    let opens = |b: &&Button| matches!(&b.action, Action::Launch { target } if target == path);
+    let key = theirs.button(tab, slot).filter(opens).or_else(|| theirs.buttons.iter().find(opens));
+    key.map(|b| (b.icon.clone(), b.background.clone())).unwrap_or_default()
+}
+
+/// Keys made on the other computer show the pictures it made for them: the
+/// program's icon, a picture's thumbnail. They are read from its configuration
+/// and `icons/` over SSH. Runs off the window thread; returns whether a key
+/// changed. With the other computer off, nothing changes.
+fn fill_pictures_from_other_computer(shared: &Shared) -> bool {
+    let Some(wanted) = shared.lock().ok().map(|app| keys_without_pictures_from_elsewhere(&app.config)) else { return false };
+    let dir = std::env::temp_dir().join("MacroPad").join(format!("pictures-{}", std::process::id()));
+    let mut changed = false;
+    let mut systems: Vec<String> = wanted.iter().map(|(_, _, os, _)| os.clone()).collect();
+    systems.sort();
+    systems.dedup();
+    for os in systems {
+        let folder = remote_file::app_dir_on(&os);
+        let copy = dir.join(format!("config-{os}.toml"));
+        if platform::peer::fetch(&format!("{folder}/{}", config::CONFIG_FILE), &copy).is_err() {
+            continue;
+        }
+        let Ok(theirs) = Config::load(&copy) else { continue };
+        let bring = |name: Option<String>| {
+            let name = name?;
+            let local = dir.join(&name);
+            platform::peer::fetch(&format!("{folder}/icons/{name}"), &local).ok()?;
+            std::fs::read(&local).ok()
+        };
+        for (tab, slot, _, path) in wanted.iter().filter(|(_, _, key_os, _)| *key_os == os) {
+            let (icon, background) = their_pictures(&theirs, tab, *slot, path);
+            let (icon, background) = (bring(icon), bring(background));
+            if icon.is_none() && background.is_none() {
+                continue;
+            }
+            let Ok(mut app) = shared.lock() else { break };
+            let Some(mut button) = app.config.button(tab, *slot).cloned() else { continue };
+            // Skip a key that was changed meanwhile.
+            let same = button.icon.is_none()
+                && button.background.is_none()
+                && matches!(&button.action, Action::Launch { target } if target.trim().is_empty())
+                && button.other_os.get(&os) == Some(path);
+            if !same {
+                continue;
+            }
+            button.icon = icon.and_then(|png| store_png(&app, &png));
+            button.background = background.and_then(|png| store_png(&app, &png));
+            if app.config.set_button(button).is_ok() {
+                let _ = app.config.save(&app.config_path);
+                changed = true;
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    changed
 }
 
 /// Keys of YouTube channels still titled with the site name get the channel's
@@ -777,7 +858,7 @@ mod tests {
     }
 
     #[test]
-    fn a_document_of_the_other_computer_is_fetched_and_its_program_is_refused() {
+    fn a_document_of_the_other_computer_is_fetched_and_its_program_runs_there() {
         let mut app = temp_app("elsewhere");
         let key = |slot: usize, title: &str, path: &str| Button {
             tab: "system".into(),
@@ -793,10 +874,54 @@ mod tests {
         let picture = r"C:\Users\Sancho\Pictures\foto.png";
         app.config.set_button(key(3, "Foto", picture)).unwrap();
         app.config.set_button(key(4, "Notepad", r"C:\Windows\System32\notepad.exe")).unwrap();
-        assert_eq!(press(&mut app, "system", 3).unwrap(), Some(("Foto".to_string(), "windows".to_string(), picture.to_string())));
-        let refused = press(&mut app, "system", 4).unwrap_err();
-        assert!(refused.contains("\"Notepad\" opens a program of Windows"), "{refused}");
+        let windows = "windows".to_string();
+        assert_eq!(
+            press(&mut app, "system", 3).unwrap(),
+            Some(("Foto".to_string(), remote_file::Elsewhere::Document { os: windows.clone(), path: picture.to_string() }))
+        );
+        assert_eq!(
+            press(&mut app, "system", 4).unwrap(),
+            Some(("Notepad".to_string(), remote_file::Elsewhere::Program { os: windows, path: r"C:\Windows\System32\notepad.exe".to_string() }))
+        );
         std::fs::remove_dir_all(app.icons_dir.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn keys_made_on_the_other_computer_take_the_pictures_it_made() {
+        let key = |slot: usize, target: &str, other: Option<&str>, icon: Option<&str>, background: Option<&str>| Button {
+            tab: "system".into(),
+            slot,
+            title: format!("Key {slot}"),
+            icon: icon.map(str::to_string),
+            background: background.map(str::to_string),
+            favorite: false,
+            locked: false,
+            other_os: other.map(|path| [("windows".to_string(), path.to_string())].into()).unwrap_or_default(),
+            action: Action::Launch { target: target.into() },
+        };
+        let mut here = Config::default_config();
+        here.buttons.retain(|b| b.tab != "system");
+        let paint = r"C:\Windows\System32\mspaint.exe";
+        let photo = r"C:\Users\Sancho\Pictures\foto.png";
+        here.buttons.push(key(0, "", Some(paint), None, None));
+        here.buttons.push(key(1, "", Some(photo), None, None));
+        // Has its own picture, or a program here: left alone.
+        here.buttons.push(key(2, "", Some(paint), Some("mine.png"), None));
+        here.buttons.push(key(3, "/Applications/Safari.app", Some(paint), None, None));
+        let wanted = keys_without_pictures_from_elsewhere(&here);
+        assert_eq!(
+            wanted,
+            vec![("system".to_string(), 0, "windows".to_string(), paint.to_string()), ("system".to_string(), 1, "windows".to_string(), photo.to_string())]
+        );
+
+        let mut theirs = Config::default_config();
+        theirs.buttons.retain(|b| b.tab != "system");
+        theirs.buttons.push(key(0, paint, None, Some("icon-paint.png"), None));
+        // The picture key moved on the other computer: found by its file.
+        theirs.buttons.push(key(7, photo, None, Some("icon-badge.png"), Some("icon-thumb.png")));
+        assert_eq!(their_pictures(&theirs, "system", 0, paint), (Some("icon-paint.png".into()), None));
+        assert_eq!(their_pictures(&theirs, "system", 1, photo), (Some("icon-badge.png".into()), Some("icon-thumb.png".into())));
+        assert_eq!(their_pictures(&theirs, "system", 4, r"C:\nothing.exe"), (None, None));
     }
 
     #[test]
@@ -1388,7 +1513,8 @@ pub fn run() {
             watch_audio(app.handle().clone(), shared.clone());
             let (names_handle, names_shared) = (app.handle().clone(), shared.clone());
             std::thread::spawn(move || {
-                if fill_channel_names(&names_shared) {
+                let pictures = fill_pictures_from_other_computer(&names_shared);
+                if fill_channel_names(&names_shared) | pictures {
                     let _ = names_handle.emit(sync_worker::STATE_CHANGED_EVENT, ());
                 }
             });

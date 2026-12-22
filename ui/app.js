@@ -1174,7 +1174,9 @@ async function onKeyPressed(ref, key) {
   if (currentTab === "config") return;
   key.classList.add("is-pressed");
   setTimeout(() => key.classList.remove("is-pressed"), 160);
-  await run("press_button", { tab: ref.tab, slot: ref.slot });
+  // A note comes back when the key did its work on the other computer.
+  const note = await run("press_button", { tab: ref.tab, slot: ref.slot });
+  if (typeof note === "string") show(note);
 }
 
 function keyAtPoint(x, y) {
@@ -1719,7 +1721,10 @@ function renderInspector() {
 
   const actions = el("div", "actions");
   const save = actionButton(button ? "Save" : "Create key", "btn-primary", saveKey);
-  const test = actionButton("Test", "", () => run("press_button", { tab, slot }));
+  const test = actionButton("Test", "", async () => {
+    const note = await run("press_button", { tab, slot });
+    if (typeof note === "string") show(note);
+  });
   test.disabled = !button;
   test.title = button ? "Run the saved key" : "Save the key first";
   const clear = actionButton("Clear", "btn-danger", async () => {
