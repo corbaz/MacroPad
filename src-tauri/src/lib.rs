@@ -1,5 +1,6 @@
 //! MacroPad core: tray, panel window, configuration and system actions.
 
+mod app_close;
 mod config;
 mod drop_resolve;
 mod dsp;
@@ -76,6 +77,8 @@ struct AppState {
     enhancer: EnhancerState,
     /// Result of the last sync with the owner's other computer.
     sync: String,
+    /// Keys whose program can be closed from the key, as "<tab>/<slot>".
+    closable: Vec<String>,
 }
 
 #[derive(Serialize, Clone, serde::Deserialize)]
@@ -152,6 +155,11 @@ fn tab_list(config: &Config) -> Vec<Tab> {
     };
     let mut tabs: Vec<Tab> = config::TABS.iter().map(|(id, label)| tab(id, label, config::slots_for(id))).collect();
     tabs.insert(1, tab(FAVORITES_TAB, "Favorites", config::GRID_SLOTS));
+    // Config comes last of all, after the custom panels.
+    if let Some(at) = tabs.iter().position(|t| t.id == "config") {
+        let config = tabs.remove(at);
+        tabs.push(config);
+    }
     tabs
 }
 
@@ -180,6 +188,7 @@ fn state_of(app: &App) -> Result<AppState, String> {
         },
         audio,
         sync: sync_worker::status(),
+        closable: app.config.buttons.iter().filter(|b| closable_program(b).is_some()).map(|b| format!("{}/{}", b.tab, b.slot)).collect(),
     })
 }
 
@@ -215,6 +224,48 @@ async fn press_button(state: tauri::State<'_, Shared>, tab: String, slot: usize)
             Ok(Some(format!("Opened \"{title}\" on {there}")))
         }
         remote_file::Elsewhere::Nothing => Ok(None),
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The program a key opens that it can also close: the other system and the
+/// path there for a program of the other computer, or no system for one here.
+fn closable_program(button: &Button) -> Option<(Option<String>, String)> {
+    match &button.action {
+        Action::Launch { target } if target.trim().is_empty() => match remote_file::elsewhere(&button.other_os) {
+            remote_file::Elsewhere::Program { os, path } if app_close::closable(&path) => Some((Some(os), path)),
+            _ => None,
+        },
+        Action::Launch { target } if app_close::closable(target) => Some((None, target.clone())),
+        _ => None,
+    }
+}
+
+/// Closes the program a key opens, on the computer that runs it, and says what
+/// happened.
+#[tauri::command]
+async fn close_app(state: tauri::State<'_, Shared>, tab: String, slot: usize) -> Result<String, String> {
+    let (title, program) = {
+        let app = state.lock().map_err(|_| "internal state unavailable".to_string())?;
+        let button = app.config.button(&tab, slot).ok_or_else(|| format!("no button is assigned to {tab}/{slot}"))?;
+        let program = closable_program(button).ok_or_else(|| format!("\"{}\" does not open a program", button.title))?;
+        (button.title.clone(), program)
+    };
+    tauri::async_runtime::spawn_blocking(move || match program {
+        (None, path) => match platform::closer::close(&path) {
+            Ok(app_close::Outcome::Closed) => Ok(format!("Closed \"{title}\"")),
+            Ok(app_close::Outcome::NotRunning) => Ok(format!("\"{title}\" is not open")),
+            Err(e) => Err(format!("could not close \"{title}\": {e}")),
+        },
+        (Some(os), path) => {
+            let there = remote_file::computer_name(&os);
+            match platform::peer::run(&app_close::remote_command(&os, &path)) {
+                Ok(()) => Ok(format!("Closed \"{title}\" on {there}")),
+                Err(e) if app_close::not_running(&e.to_string()) => Ok(format!("\"{title}\" is not open on {there}")),
+                Err(e) => Err(format!("could not close \"{title}\" on {there}: {e}")),
+            }
+        }
     })
     .await
     .map_err(|e| e.to_string())?
@@ -717,16 +768,16 @@ mod tests {
     }
 
     #[test]
-    fn the_tab_bar_has_six_built_in_tabs_then_six_custom_ones_with_their_names() {
+    fn the_tab_bar_has_five_built_in_tabs_then_six_custom_ones_then_config() {
         let mut config = Config::default_config();
         config.rename_tab("custom2", "Work").unwrap();
         config.rename_tab("system", "Tools").unwrap();
         let tabs = tab_list(&config);
         let ids: Vec<&str> = tabs.iter().map(|t| t.id).collect();
-        assert_eq!(ids, ["home", "favorites", "internet", "system", "macros", "config", "custom1", "custom2", "custom3", "custom4", "custom5", "custom6"]);
-        assert!(tabs[..6].iter().all(|t| !t.custom) && tabs[6..].iter().all(|t| t.custom && t.slots == 25));
+        assert_eq!(ids, ["home", "favorites", "internet", "system", "macros", "custom1", "custom2", "custom3", "custom4", "custom5", "custom6", "config"]);
+        assert!(tabs[..5].iter().all(|t| !t.custom) && tabs[5..11].iter().all(|t| t.custom && t.slots == 25) && !tabs[11].custom);
         assert_eq!((tabs[3].label.as_str(), tabs[3].default_label), ("Tools", "System"));
-        assert_eq!((tabs[7].label.as_str(), tabs[6].label.as_str()), ("Work", ""));
+        assert_eq!((tabs[6].label.as_str(), tabs[5].label.as_str()), ("Work", ""));
     }
 
     #[test]
@@ -922,6 +973,30 @@ mod tests {
         assert_eq!(their_pictures(&theirs, "system", 0, paint), (Some("icon-paint.png".into()), None));
         assert_eq!(their_pictures(&theirs, "system", 1, photo), (Some("icon-badge.png".into()), Some("icon-thumb.png".into())));
         assert_eq!(their_pictures(&theirs, "system", 4, r"C:\nothing.exe"), (None, None));
+    }
+
+    #[test]
+    fn a_key_closes_its_program_where_it_runs() {
+        let key = |target: &str, other: Option<&str>| Button {
+            tab: "system".into(),
+            slot: 0,
+            title: "Key".into(),
+            icon: None,
+            background: None,
+            favorite: false,
+            locked: false,
+            other_os: other.map(|path| [("windows".to_string(), path.to_string())].into()).unwrap_or_default(),
+            action: Action::Launch { target: target.into() },
+        };
+        let notepad = r"C:\Windows\notepad.exe";
+        assert_eq!(closable_program(&key(notepad, None)), Some((None, notepad.to_string())));
+        assert_eq!(closable_program(&key("/Applications/Safari.app", Some(notepad))), Some((None, "/Applications/Safari.app".to_string())));
+        assert_eq!(closable_program(&key("", Some(notepad))), Some((Some("windows".to_string()), notepad.to_string())));
+        // A document or a folder has no program of its own to close.
+        assert_eq!(closable_program(&key("", Some(r"C:\fotos\a.png"))), None);
+        assert_eq!(closable_program(&key(r"D:\", None)), None);
+        let url = Button { action: Action::Url { url: "https://example.com".into() }, ..key("", None) };
+        assert_eq!(closable_program(&url), None);
     }
 
     #[test]
@@ -1531,6 +1606,7 @@ pub fn run() {
             panel_drag_move,
             panel_drag_end,
             press_button,
+            close_app,
             set_button,
             clear_button,
             assign_drop,

@@ -17,8 +17,8 @@ function createPreviewBridge() {
       ["internet", "Internet", 25],
       ["system", "System", 25],
       ["macros", "Macros", 25],
-      ["config", "Config", 25],
       ...[1, 2, 3, 4, 5, 6].map((n) => [`custom${n}`, "", 25]),
+      ["config", "Config", 25],
     ].map(([id, label, slots]) => ({ id, label, default_label: label, custom: id.startsWith("custom"), slots })),
     theme: "dark",
     enhancer: {
@@ -31,6 +31,7 @@ function createPreviewBridge() {
     backgrounds: {},
     favorites: [{ tab: "internet", slot: 1 }],
     protected: ["home/0", "home/1", "home/2"],
+    closable: ["internet/0", "internet/1"],
     buttons: [
       { tab: "home", slot: 0, title: "Volume -", icon: null, action: { type: "volume_down" } },
       { tab: "home", slot: 1, title: "Volume +", icon: null, action: { type: "volume_up" } },
@@ -70,6 +71,7 @@ function createPreviewBridge() {
         return preview;
       }
       if (command === "set_balance" || command === "set_mic_volume") return null;
+      if (command === "close_app") return `Closed "${preview.buttons.find((b) => b.tab === args.tab && b.slot === args.slot)?.title}"`;
       if (command === "transfer_button") {
         const key = preview.buttons.find((b) => b.tab === args.tab && b.slot === args.slot);
         const used = new Set(preview.buttons.filter((b) => b.tab === args.to).map((b) => b.slot));
@@ -145,6 +147,7 @@ const state = {
   backgrounds: {},
   favorites: [],
   protected: [],
+  closable: [],
   theme: "dark",
   audio: { steps: 0, muted: false, outputs: [], inputs: [] },
 };
@@ -433,12 +436,17 @@ function renderTabs() {
     );
     return line;
   };
-  tabs.replaceChildren(row(state.tabs.filter((tab) => !tab.custom)), row(state.tabs.filter((tab) => tab.custom)));
+  // Config closes the second row, after the custom panels.
+  tabs.replaceChildren(
+    row(state.tabs.filter((tab) => !tab.custom && tab.id !== "config")),
+    row(state.tabs.filter((tab) => tab.custom || tab.id === "config")),
+  );
 }
 
-// A tab's name; an unnamed custom tab shows its position instead ("Panel 7").
+// A tab's name; an unnamed custom tab shows its number instead ("Panel 7"
+// for custom1), as it always has.
 function tabName(tab) {
-  return tab.label || `Panel ${state.tabs.indexOf(tab) + 1}`;
+  return tab.label || (tab.custom ? `Panel ${6 + Number(tab.id.replace("custom", ""))}` : tab.default_label);
 }
 
 // A tab's name as shown on a tab button: Favorites carries a yellow star.
@@ -466,7 +474,14 @@ const TOOL_ICONS = {
   unlocked: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 7.5-2"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>',
   clear: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',
+  close: '<path d="M12 3v8"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/>',
 };
+
+// Closes the program a key opens, on whichever computer runs it.
+async function closeApp(tab, slot) {
+  const note = await run("close_app", { tab, slot });
+  if (typeof note === "string") show(note);
+}
 
 /// The star in the top left corner of a used key; padlock, copy, pencil and
 /// trash in the top right one, small enough to stay inside the key. An active
@@ -510,6 +525,9 @@ function keyTools(ref, button) {
             run("copy_text", { text: reference(button.action) }, "Path copied"),
           ),
         ]
+      : []),
+    ...(state.closable.includes(`${ref.tab}/${ref.slot}`)
+      ? [tool("close", "close", `Close ${button.title} if it is open`, false, () => closeApp(ref.tab, ref.slot))]
       : []),
     tool("edit", "edit", "Edit this key", false, () => {
       editing.tab = ref.tab;
@@ -1579,6 +1597,14 @@ function canvasKey(tab, slot, position) {
   choice.addEventListener("click", () => {
     // The click that ends a drag onto another panel does not choose the key.
     if (choice.dataset.dragged) return delete choice.dataset.dragged;
+    // A second click on the same key soon after opens it, like on the pad. The
+    // first click redraws the miniatures, so the browser's dblclick never comes.
+    const now = Date.now();
+    const again = lastCanvasClick.id === `${tab}/${slot}` && now - lastCanvasClick.at < 450;
+    lastCanvasClick = again ? { id: "", at: 0 } : { id: `${tab}/${slot}`, at: now };
+    if (again && used) {
+      return run("press_button", { tab, slot }).then((note) => typeof note === "string" && show(note));
+    }
     Object.assign(editing, { tab, slot });
     draft.key = null;
     render();
@@ -1586,6 +1612,8 @@ function canvasKey(tab, slot, position) {
   if (used) makeDraggable(choice, tab, slot, false);
   return choice;
 }
+
+let lastCanvasClick = { id: "", at: 0 };
 
 // Everything about the chosen key: what it does, its title and address, its
 // star and lock, and where else it can go.
@@ -1733,7 +1761,9 @@ function renderInspector() {
   });
   clear.disabled = !button || isProtected(tab, slot);
   if (button && isProtected(tab, slot)) clear.title = button.locked ? "Unlock the key to clear it" : "The audio keys always stay";
-  actions.append(save, test, clear);
+  const close = actionButton("Close app", "", () => closeApp(tab, slot));
+  close.title = "Close the program of this key, on the computer that runs it";
+  actions.append(save, test, ...(button && state.closable.includes(id) ? [close] : []), clear);
 
   section.append(head, tiles, fields, actions);
 

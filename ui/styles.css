@@ -1498,6 +1498,10 @@ body {
   background: #1d8fd1;
 }
 
+.key-tool-close:hover {
+  background: #d9534f;
+}
+
 .key-tool-clear:hover {
   background: #d23c5a;
 }

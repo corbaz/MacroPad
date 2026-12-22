@@ -6,6 +6,7 @@ pub mod icon;
 pub mod launcher;
 pub mod permissions;
 pub mod capture;
+pub mod closer;
 pub mod recorder;
 pub mod recording_check;
 pub mod github_cli;

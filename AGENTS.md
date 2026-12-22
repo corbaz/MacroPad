@@ -56,16 +56,20 @@ The version is the build time in Argentina (UTC-3), formatted `yyyy.MMdd.HHmm`
 4. **Macros** — sequences of actions (later stage).
 5. **Config** — key editor laid out like the Stream Deck software: the panels on
    top (the chosen one is renamed there), its keys as they sit on the pad, and an
-   inspector for the chosen key (action, title, address, star, lock, test, clear,
-   move or copy to another panel).
+   inspector for the chosen key (action, title, address, star, lock, test, close
+   app, clear, move or copy to another panel). A double click on a key opens it.
 
 Favorites follows Home on the first row. A second row holds six custom tabs
-(`custom1`..`custom6`, 5x5 keys each, like every key tab; Home has 5x2) that show "Panel 7".."Panel 12" until named.
+(`custom1`..`custom6`, 5x5 keys each, like every key tab; Home has 5x2) that show "Panel 7".."Panel 12" until named,
+and Config last of all.
 Every tab but Config and Favorites (which wears a yellow star) can be renamed
 (at most 16 characters); the names are kept
 in `[tab_names]` of the config, and an empty name restores the default.
 
 Every key is configurable. A key shows the application icon with its name below.
+A key that opens a program (`.exe`, a shortcut to one, a Mac `.app`) has a
+power button that closes it if it is open, on the computer that runs it: here,
+or the other computer over SSH for a program of the other system.
 A link or shortcut dropped on a tab button goes to that panel's first empty key,
 and the panel is shown. A key dragged onto another panel's tab (or its chip in
 Config) moves to that panel's first empty key.
