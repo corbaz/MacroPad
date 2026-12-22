@@ -2498,7 +2498,8 @@ body {
 /* ---------- Key tools: one row along the top, inside the key ---------- */
 
 .key-tools.key-tools-star {
-  top: 7px;
+  top: auto;
+  bottom: 7px;
   left: 7px;
   right: auto;
 }

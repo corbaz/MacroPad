@@ -481,8 +481,8 @@ async function closeApp(tab, slot) {
   if (typeof note === "string") show(note);
 }
 
-/// The star in the top left corner of a used key; padlock, copy, pencil and
-/// trash in the top right one, small enough to stay inside the key. An active
+/// The star in the bottom left corner of a used key; padlock, copy, pencil,
+/// trash and power button in the top right one, small enough to stay inside the key. An active
 /// star or closed padlock stays visible; the rest appear on hover.
 function keyTools(ref, button) {
   const star = document.createElement("div");
@@ -524,9 +524,6 @@ function keyTools(ref, button) {
           ),
         ]
       : []),
-    ...(state.closable.includes(`${ref.tab}/${ref.slot}`)
-      ? [tool("close", "close", `Close ${button.title} if it is open`, false, () => closeApp(ref.tab, ref.slot))]
-      : []),
     tool("edit", "edit", "Edit this key", false, () => {
       editing.tab = ref.tab;
       editing.slot = ref.slot;
@@ -539,6 +536,10 @@ function keyTools(ref, button) {
     tools.append(
       tool("clear", "clear", "Clear this key", false, () => run("clear_button", { tab: ref.tab, slot: ref.slot }, `Cleared "${button.title}"`)),
     );
+  }
+  // The power button closes the row, right of the trash.
+  if (state.closable.includes(`${ref.tab}/${ref.slot}`)) {
+    tools.append(tool("close", "close", `Close ${button.title} if it is open`, false, () => closeApp(ref.tab, ref.slot)));
   }
   const corners = document.createDocumentFragment();
   corners.append(star, tools);
