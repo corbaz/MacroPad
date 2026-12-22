@@ -162,13 +162,16 @@ function buttonAt(tab, slot) {
   return state.buttons.find((button) => button.tab === tab && button.slot === slot);
 }
 
+// A note at the bottom; a problem shows as a warning in the middle of the
+// panel, stays longer and goes away with a click.
 function show(message, isError = false) {
   toast.textContent = message;
   toast.classList.toggle("is-error", isError);
   toast.classList.add("is-visible");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.remove("is-visible"), 2800);
+  toastTimer = setTimeout(() => toast.classList.remove("is-visible"), isError ? 6000 : 2800);
 }
+toast.addEventListener("click", () => toast.classList.remove("is-visible"));
 
 async function run(command, args, successMessage) {
   try {

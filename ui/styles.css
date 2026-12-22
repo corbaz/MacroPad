@@ -1130,7 +1130,27 @@ body {
 }
 
 .toast.is-error {
-  color: #ffd0d9;
+  top: 50%;
+  bottom: auto;
+  max-width: 78%;
+  padding: 16px 22px;
+  border-radius: 14px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+  color: #fff;
+  background: linear-gradient(#e0576f, #a8243f);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.14),
+    0 18px 48px rgba(0, 0, 0, 0.7);
+  transform: translate(-50%, -46%);
+  cursor: pointer;
+}
+
+.toast.is-error.is-visible {
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
 }
 
 /* ---------- Light theme ---------- */
