@@ -578,7 +578,8 @@ function keyElement(position) {
     } else {
       key.append(icon, title);
     }
-    key.title = describe(button.action);
+    // The full title, which a long one shows cut on the key, then what it does.
+    key.title = `${button.title}\n${describe(button.action)}`;
   }
 
   key.addEventListener("click", () => {

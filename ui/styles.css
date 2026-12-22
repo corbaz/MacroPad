@@ -389,15 +389,15 @@ body {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  grid-template-rows: repeat(2, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
 
 /* Key tabs: a 5 x 5 grid of smaller keys that fills the whole body. */
 .keys.grid {
-  grid-template-columns: repeat(5, 1fr);
-  grid-template-rows: repeat(5, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-rows: repeat(5, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -2546,6 +2546,7 @@ body {
 /* ---------- Hover labels ---------- */
 
 .tip {
+  white-space: pre-line;
   position: fixed;
   z-index: 1000;
   left: 0;
