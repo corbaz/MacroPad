@@ -270,13 +270,63 @@ async fn assign_url(state: tauri::State<'_, Shared>, tab: String, slot: usize, u
         save_key(&mut app, Button { tab: tab.clone(), slot, title: String::new(), icon: None, background: None, favorite: false, locked: false, other_os: Default::default(), action: action.clone() })?;
     }
     // The download runs without holding the state, so the panel stays usable.
-    let preview = tauri::async_runtime::spawn_blocking(move || web_preview::for_url(&url)).await.ok().flatten();
+    let (preview, name) = tauri::async_runtime::spawn_blocking(move || (web_preview::for_url(&url), web_preview::youtube_channel_name(&url)))
+        .await
+        .unwrap_or((None, None));
     let mut app = shared.lock().map_err(|_| "internal state unavailable".to_string())?;
     // Skip the picture if the key was changed meanwhile.
     if app.config.button(&tab, slot).map(|b| &b.action) != Some(&action) {
         return state_of(&app);
     }
+    apply_channel_name(&mut app, &tab, slot, name);
     apply_preview(&mut app, &tab, slot, preview)
+}
+
+/// Names a key after the YouTube channel it opens, unless the owner already
+/// gave it a title of their own: only the default one, the site name, is
+/// replaced.
+fn apply_channel_name(app: &mut App, tab: &str, slot: usize, name: Option<String>) {
+    let Some(name) = name else { return };
+    let Some(mut button) = app.config.button(tab, slot).cloned() else { return };
+    if button.title != button.action.default_title() {
+        return;
+    }
+    button.title = name;
+    if app.config.set_button(button).is_ok() {
+        let _ = app.config.save(&app.config_path);
+    }
+}
+
+/// Keys of YouTube channels still titled with the site name get the channel's
+/// name. Runs off the window thread; returns whether a key changed.
+fn fill_channel_names(shared: &Shared) -> bool {
+    let unnamed: Vec<(String, usize, Action, String)> = match shared.lock() {
+        Ok(app) => app
+            .config
+            .buttons
+            .iter()
+            .filter_map(|b| match &b.action {
+                Action::Url { url } if web_preview::is_youtube_channel(url) && b.title == b.action.default_title() => {
+                    Some((b.tab.clone(), b.slot, b.action.clone(), url.clone()))
+                }
+                _ => None,
+            })
+            .collect(),
+        Err(_) => return false,
+    };
+    let mut changed = false;
+    for (tab, slot, action, url) in unnamed {
+        // The download runs without holding the state.
+        let Some(name) = web_preview::youtube_channel_name(&url) else { continue };
+        let Ok(mut app) = shared.lock() else { return changed };
+        // Skip a key that was changed meanwhile.
+        if app.config.button(&tab, slot).map(|b| &b.action) != Some(&action) {
+            continue;
+        }
+        apply_channel_name(&mut app, &tab, slot, Some(name));
+        changed = true;
+    }
+    changed
 }
 
 /// Stores a key's picture: as its background or as its icon.
@@ -666,6 +716,34 @@ mod tests {
         let off = crate::dsp::Settings { enabled: false, ..stored };
         let on = crate::dsp::Settings { enabled: true, output: "redmi".into(), output_name: "Auriculares (Redmi AirDots_L)".into(), ..off.clone() };
         assert_eq!(requested_enhancer(&off, on).output, "redmi");
+    }
+
+    #[test]
+    fn a_youtube_channel_key_takes_the_channel_name_unless_the_owner_named_it() {
+        let mut app = temp_app("channel");
+        let url = "https://www.youtube.com/@GentlemanProgrammingVods/featured";
+        let key = |slot: usize, title: &str| Button {
+            tab: "internet".into(),
+            slot,
+            title: title.into(),
+            icon: None,
+            background: None,
+            favorite: false,
+            locked: false,
+            other_os: Default::default(),
+            action: Action::Url { url: url.into() },
+        };
+        app.config.set_button(key(5, "youtube.com")).unwrap();
+        app.config.set_button(key(6, "Mis VODs")).unwrap();
+        apply_channel_name(&mut app, "internet", 5, Some("Gentleman Programming Vods".into()));
+        apply_channel_name(&mut app, "internet", 6, Some("Gentleman Programming Vods".into()));
+        apply_channel_name(&mut app, "internet", 7, Some("Nobody".into()));
+        assert_eq!(app.config.button("internet", 5).unwrap().title, "Gentleman Programming Vods");
+        assert_eq!(app.config.button("internet", 6).unwrap().title, "Mis VODs");
+        assert!(app.config.button("internet", 7).is_none());
+        // The new title is saved, not only shown.
+        assert_eq!(Config::load(&app.config_path).unwrap().button("internet", 5).unwrap().title, "Gentleman Programming Vods");
+        std::fs::remove_dir_all(app.icons_dir.parent().unwrap()).ok();
     }
 
     #[test]
@@ -1255,6 +1333,12 @@ pub fn run() {
             // It hides only through its minimize button or the tray icon.
 
             watch_audio(app.handle().clone(), shared.clone());
+            let (names_handle, names_shared) = (app.handle().clone(), shared.clone());
+            std::thread::spawn(move || {
+                if fill_channel_names(&names_shared) {
+                    let _ = names_handle.emit(sync_worker::STATE_CHANGED_EVENT, ());
+                }
+            });
             sync_worker::start(app.handle().clone(), shared, dir);
             if std::env::var_os("MACROPAD_SHOW").is_some() {
                 show(app.handle());

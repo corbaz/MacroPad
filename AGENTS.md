@@ -75,6 +75,9 @@ PNG files next to it under `icons/`.
 
 ## Sync between computers
 
+A key with a YouTube channel address is named after the channel (read from
+its page) unless the owner gave it a title.
+
 The layout is shared through `config.json` in the owner's private GitHub
 repository `macropad-sync` (contents API, token from `gh auth token`; the app
 stores no secret). Each app pushes a local change within seconds and reads the

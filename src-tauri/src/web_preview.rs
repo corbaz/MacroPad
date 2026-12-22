@@ -75,6 +75,11 @@ fn page_preview(url: &str, html: &str, fetch: impl Fn(&str) -> Option<Vec<u8>>) 
 
 /// The preview picture a page declares with `<meta property="og:image">`.
 pub fn og_image(page: &str, html: &str) -> Option<String> {
+    meta_content(html, &["og:image", "og:image:url", "twitter:image"]).map(|content| absolute(page, &content.replace("&amp;", "&")))
+}
+
+/// The content of the first `<meta>` tag, by property or name, among `names`.
+fn meta_content(html: &str, names: &[&str]) -> Option<String> {
     let lower = html.to_ascii_lowercase();
     let mut from = 0;
     while let Some(start) = lower[from..].find("<meta") {
@@ -82,14 +87,47 @@ pub fn og_image(page: &str, html: &str) -> Option<String> {
         let end = lower[start..].find('>').map_or(lower.len(), |end| start + end);
         let (tag, tag_lower) = (&html[start..end], &lower[start..end]);
         let name = attribute(tag, tag_lower, "property").or_else(|| attribute(tag, tag_lower, "name")).unwrap_or_default().to_ascii_lowercase();
-        if name == "og:image" || name == "og:image:url" || name == "twitter:image" {
+        if names.contains(&name.as_str()) {
             if let Some(content) = attribute(tag, tag_lower, "content").filter(|c| !c.is_empty()) {
-                return Some(absolute(page, &content.replace("&amp;", "&")));
+                return Some(content);
             }
         }
         from = end;
     }
     None
+}
+
+/// Whether the address is a YouTube channel's page: `@name`, `channel/…`,
+/// `c/…` or `user/…`, with any of its sections such as `/featured`.
+pub fn is_youtube_channel(url: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = host.to_ascii_lowercase();
+    let host = host.trim_start_matches("www.").trim_start_matches("m.");
+    host == "youtube.com" && (path.len() > 1 && path.starts_with('@') || ["channel/", "c/", "user/"].iter().any(|prefix| path.starts_with(prefix)))
+}
+
+/// The name a YouTube channel gives itself, read from its page. `None` for
+/// any other address or when the page cannot be read.
+pub fn youtube_channel_name(url: &str) -> Option<String> {
+    if !is_youtube_channel(url) {
+        return None;
+    }
+    let (bytes, _) = download(&agent(), url)?;
+    page_title(&String::from_utf8_lossy(&bytes))
+}
+
+/// The title a page declares in `og:title`, with its HTML entities decoded.
+fn page_title(html: &str) -> Option<String> {
+    let title = meta_content(html, &["og:title"])?
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&");
+    let title = title.trim();
+    (!title.is_empty()).then(|| title.to_string())
 }
 
 fn preview_agent() -> ureq::Agent {
@@ -333,6 +371,34 @@ mod tests {
         let plain = r#"<link rel="icon" href="/fav.png">"#;
         assert!(matches!(page_preview("https://www.clarin.com/", plain, fetch), Some(Preview::Icon(_))));
         assert_eq!(page_preview("https://www.clarin.com/", "<p></p>", |_| None), None);
+    }
+
+    #[test]
+    fn youtube_channel_pages_are_told_from_videos_and_other_pages() {
+        assert!(is_youtube_channel("https://www.youtube.com/@GentlemanProgrammingVods/featured"));
+        assert!(is_youtube_channel("https://youtube.com/@midudev"));
+        assert!(is_youtube_channel("https://m.youtube.com/channel/UC123"));
+        assert!(is_youtube_channel("https://www.youtube.com/c/Name/videos"));
+        assert!(is_youtube_channel("https://www.youtube.com/user/name"));
+        assert!(!is_youtube_channel("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
+        assert!(!is_youtube_channel("https://www.youtube.com/"));
+        assert!(!is_youtube_channel("https://www.youtube.com/@"));
+        assert!(!is_youtube_channel("https://www.clarin.com/@autor"));
+    }
+
+    #[test]
+    fn the_page_title_is_read_and_decoded() {
+        let html = r#"<title>x - YouTube</title><meta property="og:title" content="Rock &amp; Code &quot;Vods&quot;"><meta property="og:image" content="a.jpg">"#;
+        assert_eq!(page_title(html).as_deref(), Some("Rock & Code \"Vods\""));
+        assert_eq!(page_title(r#"<meta property="og:title" content="  ">"#), None);
+        assert_eq!(page_title("<title>only</title>"), None);
+    }
+
+    /// Reads a real channel page; run by hand with a network.
+    #[test]
+    #[ignore]
+    fn reads_the_name_of_a_real_channel() {
+        assert_eq!(youtube_channel_name("https://www.youtube.com/@GentlemanProgrammingVods/featured").as_deref(), Some("Gentleman Programming Vods"));
     }
 
     #[test]
