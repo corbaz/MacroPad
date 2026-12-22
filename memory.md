@@ -19,7 +19,7 @@ an application installed on the machine.
 | R4   | Every key is programmable: the owner chooses what it runs.                       | Done    |
 | R5   | Dropping a desktop shortcut onto an empty key programs it automatically, with    | Done    |
 |      | the application icon on the key and its name underneath.                         |        |
-| R6   | Audio keys on the main tab: volume 0–10 with a meter, mute.                      | Done    |
+| R6   | Audio on the main tab: volume 0–10 with a meter, mute (controls, not keys).      | Done    |
 | R7   | A tab to choose the sound output (monitor speakers, TV, Bluetooth or wired       | Done    |
 |      | headphones), detecting devices as they connect.                                  |        |
 | R8   | Macros: a key runs a sequence of actions automatically.                          | Later  |
@@ -104,6 +104,22 @@ Screen video uses FFmpeg (gdigrab on Windows, avfoundation on macOS) and is
 muxed with the mixed sound. The owner chooses all screens (default) or one;
 one screen also records the output named after that monitor (a TV). Region
 screenshots use the Snipping Tool on Windows and `screencapture -i` on macOS.
+
+### D9 — Two computers working as one (2026-12-22)
+
+A key made on the other computer works here: its document is copied over SSH
+and opened here; its program is started over there (`open` on the Mac, a
+scheduled task in the owner's session on Windows, because an SSH session has
+no desktop) and can be closed the same way; its icon or thumbnail is copied
+from the other computer's `icons/`.
+
+### D10 — Panel behaviour (2026-12-22)
+
+- Home has no audio keys: the volume, mute and output controls under its keys
+  replace them, and its first keys are free like any other.
+- Tabs sit in two rows of six with Config last.
+- Each program key has a cross that closes the program if it is open.
+- The panel stays on top, and goes to the tray after a key opens a window here.
 
 ## Environment
 
