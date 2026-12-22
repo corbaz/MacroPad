@@ -30,24 +30,48 @@ pub fn close(path: &str) -> std::io::Result<Outcome> {
 }
 
 /// Asks the running application at `path` to quit. Going through the system's
-/// list of running applications needs no permission to control them.
+/// list of running applications needs no permission to control them. That list
+/// can lag behind, so each process is checked to be alive.
 #[cfg(target_os = "macos")]
 #[allow(unused_unsafe)]
 pub fn close(path: &str) -> std::io::Result<Outcome> {
     use objc2_app_kit::NSWorkspace;
     let wanted = path.trim_end_matches('/');
-    let mut found = false;
+    let mut asked = Vec::new();
+    let mut refused = false;
     unsafe {
         for app in NSWorkspace::sharedWorkspace().runningApplications().iter() {
             let Some(url) = app.bundleURL() else { continue };
             let Some(running) = url.path() else { continue };
-            if running.to_string().trim_end_matches('/') == wanted {
-                found = true;
-                if !app.terminate() {
-                    return Err(Error::new(ErrorKind::Other, "it refused to quit"));
-                }
+            let pid = app.processIdentifier();
+            if running.to_string().trim_end_matches('/') != wanted || !alive(pid) {
+                continue;
             }
+            refused |= !app.terminate();
+            asked.push(pid);
         }
     }
-    Ok(if found { Outcome::Closed } else { Outcome::NotRunning })
+    if asked.is_empty() {
+        return Ok(Outcome::NotRunning);
+    }
+    // A refused request may still have gone through: give it a moment.
+    if refused {
+        for _ in 0..30 {
+            if !asked.iter().any(|&pid| alive(pid)) {
+                return Ok(Outcome::Closed);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        return Err(Error::new(ErrorKind::Other, "it refused to quit"));
+    }
+    Ok(Outcome::Closed)
+}
+
+#[cfg(target_os = "macos")]
+fn alive(pid: i32) -> bool {
+    std::process::Command::new("/bin/kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }

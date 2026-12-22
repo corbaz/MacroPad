@@ -160,6 +160,12 @@ ssh mac 'open -W -n ~/www/MacroPad/src-tauri/target/release/bundle/macos/MacroPa
 It reports the microphone, the default output while a chime plays, and a
 3-second screen video with sound.
 
+To check that a key closes its program the way the app does it:
+
+```sh
+ssh mac 'open -W -n ~/www/MacroPad/src-tauri/target/release/bundle/macos/MacroPad.app --args --check-close /System/Applications/Calculator.app /tmp/mp-close.txt; cat /tmp/mp-close.txt'
+```
+
 ## Status
 
 Checked items work on Windows. The macOS side of the newer features has not

@@ -44,6 +44,18 @@ pub fn recording_check() -> String {
     platform::recording_check::run(&std::env::temp_dir())
 }
 
+/// Opens `program`, closes it as its key would and closes it again, reporting
+/// each step. See `--check-close`.
+pub fn close_check(program: &str) -> String {
+    let wait = || std::thread::sleep(std::time::Duration::from_secs(4));
+    let opened = platform::launcher::open(program).map_err(|e| e.to_string());
+    wait();
+    let first = platform::closer::close(program).map_err(|e| e.to_string());
+    wait();
+    let again = platform::closer::close(program).map_err(|e| e.to_string());
+    format!("open: {opened:?}\nclose: {first:?}\nclose again: {again:?}")
+}
+
 const APP_DIR: &str = "MacroPad";
 
 #[derive(Serialize, Clone)]

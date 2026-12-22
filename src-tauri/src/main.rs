@@ -34,5 +34,16 @@ fn main() {
         println!("MacroPad {} recording check:\n{report}", macropad_lib::VERSION);
         return;
     }
+    // `--check-close <program> <file>` opens a program, closes it as its key
+    // would, tries again and writes what happened. On macOS it must run as the
+    // app (`open MacroPad.app --args --check-close <program> <file>`).
+    if let Some(position) = args.iter().position(|arg| arg == "--check-close") {
+        let report = args.get(position + 1).map(|program| macropad_lib::close_check(program)).unwrap_or_else(|| "no program given".into());
+        if let Some(path) = args.get(position + 2) {
+            let _ = std::fs::write(path, format!("{report}\n"));
+        }
+        println!("MacroPad {} close check:\n{report}", macropad_lib::VERSION);
+        return;
+    }
     macropad_lib::run();
 }
