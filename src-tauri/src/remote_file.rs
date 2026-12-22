@@ -212,6 +212,16 @@ mod tests {
         );
     }
 
+    /// Starts a real program on the other computer; run by hand with
+    /// MACROPAD_PEER_OS (its system) and MACROPAD_PEER_PROGRAM (its path there).
+    #[test]
+    #[ignore]
+    fn starts_a_real_program_on_the_other_computer() {
+        let os = std::env::var("MACROPAD_PEER_OS").unwrap();
+        let program = std::env::var("MACROPAD_PEER_PROGRAM").unwrap();
+        crate::platform::peer::run(&launch_command(&os, &program).unwrap()).unwrap();
+    }
+
     #[test]
     fn a_program_is_started_on_its_own_computer() {
         let windows = launch_command("windows", r"C:\Program Files\My App\app.exe").unwrap();
