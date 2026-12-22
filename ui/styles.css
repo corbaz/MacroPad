@@ -937,6 +937,11 @@ body {
 }
 
 .slot-icon .monogram {
+  /* As large as its place: a larger one overflows it, and WebKit then aligns
+     it to the top left instead of centring it. */
+  width: 100%;
+  height: 100%;
+  border-radius: 28%;
   font-size: 13px;
 }
 
