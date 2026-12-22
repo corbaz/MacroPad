@@ -44,9 +44,6 @@ pub const HOME_COLUMNS: usize = 5;
 /// Keys on the Home tab: five columns by two rows.
 pub const HOME_SLOTS: usize = HOME_COLUMNS * 2;
 
-/// The first keys of Home are the audio keys, which can never be cleared.
-pub const HOME_AUDIO_KEYS: usize = 3;
-
 /// Columns of the key grid on every other tab.
 pub const GRID_COLUMNS: usize = 5;
 
@@ -188,26 +185,10 @@ impl Config {
         Ok(())
     }
 
-    /// The default configuration: audio keys on the Home tab, the rest empty.
+    /// The default configuration: every key empty. The volume and mute are
+    /// controlled under the Home keys, not by keys.
     pub fn default_config() -> Self {
-        let mut config = Config::new();
-        for (slot, action) in [Action::VolumeDown, Action::VolumeUp, Action::Mute]
-            .into_iter()
-            .enumerate()
-        {
-            config.buttons.push(Button {
-                tab: "home".to_string(),
-                slot,
-                title: action.default_title(),
-                icon: None,
-                background: None,
-                favorite: false,
-                locked: false,
-                other_os: Default::default(),
-                action,
-            });
-        }
-        config
+        Config::new()
     }
 
     /// Loads the configuration, returning the default one when the file does not exist yet.
@@ -342,7 +323,7 @@ impl Config {
 
     /// Whether a key must stay: the three audio keys that open Home, and locked keys.
     pub fn is_protected(&self, tab: &str, slot: usize) -> bool {
-        (tab == "home" && slot < HOME_AUDIO_KEYS) || self.button(tab, slot).is_some_and(|b| b.locked)
+        self.button(tab, slot).is_some_and(|b| b.locked)
     }
 
     pub fn clear_button(&mut self, tab: &str, slot: usize) -> Result<(), ConfigError> {
@@ -481,13 +462,12 @@ mod tests {
     }
 
     #[test]
-    fn default_config_is_valid_and_has_audio_keys() {
+    fn default_config_is_valid_and_leaves_every_key_free() {
         let config = Config::default_config();
         assert!(config.validate().is_ok());
-        assert_eq!(config.button("home", 0).map(|b| &b.action), Some(&Action::VolumeDown));
-        assert_eq!(config.button("home", 1).map(|b| &b.action), Some(&Action::VolumeUp));
-        assert_eq!(config.button("home", 2).map(|b| &b.action), Some(&Action::Mute));
-        assert!(config.button("internet", 0).is_none());
+        assert!(config.buttons.is_empty());
+        // The first Home keys are free to use and clear like any other.
+        assert!(!config.is_protected("home", 0));
     }
 
     #[test]
@@ -798,32 +778,33 @@ mod tests {
     }
 
     #[test]
-    fn locked_keys_and_the_home_audio_keys_cannot_be_cleared() {
+    fn locked_keys_cannot_be_cleared_and_home_keys_are_like_any_other() {
         let mut config = three_browsers();
+        config.set_button(button("home", 0, Action::Mute)).unwrap();
         config.set_flags("internet", 1, false, true).unwrap();
-        assert!(config.is_protected("home", 0) && config.is_protected("home", 2));
-        assert!(!config.is_protected("home", 3));
+        assert!(!config.is_protected("home", 0));
         assert!(config.is_protected("internet", 1));
-        assert!(config.clear_button("home", 1).is_err());
         assert!(config.clear_button("internet", 1).is_err());
         assert!(config.clear_button("internet", 0).is_ok());
-        assert!(config.button("home", 1).is_some() && config.button("internet", 1).is_some());
-        assert!(config.button("internet", 0).is_none());
+        assert!(config.clear_button("home", 0).is_ok());
+        assert!(config.button("internet", 1).is_some());
+        assert!(config.button("internet", 0).is_none() && config.button("home", 0).is_none());
     }
 
     #[test]
     fn clearing_many_keys_skips_the_protected_ones() {
         let mut config = three_browsers();
         config.set_flags("internet", 2, false, true).unwrap();
-        let cleared = config.clear_buttons(&[("internet".into(), 0), ("internet".into(), 2), ("home".into(), 0), ("internet".into(), 1)]);
+        let cleared = config.clear_buttons(&[("internet".into(), 0), ("internet".into(), 2), ("internet".into(), 1)]);
         assert_eq!(cleared, 2);
         assert!(config.button("internet", 0).is_none() && config.button("internet", 1).is_none());
-        assert!(config.button("internet", 2).is_some() && config.button("home", 0).is_some());
+        assert!(config.button("internet", 2).is_some());
     }
 
     #[test]
     fn favorites_are_listed_across_panels_in_tab_order() {
         let mut config = three_browsers();
+        config.set_button(button("home", 1, Action::Mute)).unwrap();
         config.set_flags("internet", 2, true, false).unwrap();
         config.set_flags("home", 1, true, false).unwrap();
         config.set_flags("internet", 0, true, false).unwrap();

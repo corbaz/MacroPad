@@ -30,12 +30,9 @@ function createPreviewBridge() {
     icons: {},
     backgrounds: {},
     favorites: [{ tab: "internet", slot: 1 }],
-    protected: ["home/0", "home/1", "home/2"],
+    protected: [],
     closable: ["internet/0", "internet/1"],
     buttons: [
-      { tab: "home", slot: 0, title: "Volume -", icon: null, action: { type: "volume_down" } },
-      { tab: "home", slot: 1, title: "Volume +", icon: null, action: { type: "volume_up" } },
-      { tab: "home", slot: 2, title: "Mute", icon: null, action: { type: "mute" } },
       { tab: "internet", slot: 0, title: "Chrome", icon: null, action: { type: "launch", target: "chrome.exe" } },
       { tab: "internet", slot: 1, title: "Firefox", icon: null, favorite: true, action: { type: "launch", target: "firefox.exe" } },
       { tab: "internet", slot: 2, title: "YouTube", icon: null, action: { type: "url", url: "https://youtube.com" } },
@@ -1759,7 +1756,7 @@ function renderInspector() {
     await run("clear_button", { tab, slot }, "Key cleared");
   });
   clear.disabled = !button || isProtected(tab, slot);
-  if (button && isProtected(tab, slot)) clear.title = button.locked ? "Unlock the key to clear it" : "The audio keys always stay";
+  if (button && isProtected(tab, slot)) clear.title = "Unlock the key to clear it";
   const close = actionButton("Close app", "", () => closeApp(tab, slot));
   close.title = "Close the program of this key, on the computer that runs it";
   actions.append(save, test, ...(button && state.closable.includes(id) ? [close] : []), clear);
