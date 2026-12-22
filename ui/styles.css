@@ -2696,3 +2696,9 @@ body {
 .deck.is-home .footer {
   order: 3;
 }
+
+/* A tab button under a drop: the key goes to that panel's first empty key. */
+.tab.is-drop-target {
+  outline: 2px dashed var(--accent);
+  outline-offset: 2px;
+}

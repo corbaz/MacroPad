@@ -54,6 +54,10 @@ function createPreviewBridge() {
       ],
     },
   };
+  window.previewEvents = {
+    handlers: {},
+    emit: (name, payload) => (window.previewEvents.handlers[name] ?? []).forEach((handler) => handler({ payload })),
+  };
   return {
     invoke: async (command, args) => {
       // The preview has no core; logging each call shows what the panel would ask for.
@@ -81,10 +85,18 @@ function createPreviewBridge() {
         preview.buttons = preview.buttons.filter((b) => !(b.tab === args.tab && b.slot === args.slot));
         return preview;
       }
+      if (command === "assign_url") {
+        preview.buttons.push({ tab: args.tab, slot: args.slot, title: new URL(args.url).hostname, action: { type: "url", url: args.url } });
+        return preview;
+      }
       if (command === "test_output" || command === "test_input") await new Promise((done) => setTimeout(done, 800));
       return command === "get_state" || command === "set_theme" ? preview : undefined;
     },
-    listen: () => () => {},
+    // Events can be sent by hand from the developer tools: `previewEvents.emit(name, payload)`.
+    listen: (name, handler) => {
+      (previewEvents.handlers[name] ||= []).push(handler);
+      return () => {};
+    },
   };
 }
 
@@ -400,6 +412,7 @@ function renderTabs() {
         button.type = "button";
         button.className = `tab${tab.id === currentTab ? " is-active" : ""}${tab.label ? "" : " is-unnamed"}`;
         button.innerHTML = tabMarkup(tab);
+        button.dataset.tab = tab.id;
         if (!tab.label) button.title = "Name this tab in Config";
         button.addEventListener("click", () => {
           currentTab = tab.id;
@@ -1160,9 +1173,25 @@ function dropTarget(x, y) {
   return body.querySelector(".key.is-empty");
 }
 
-// Where a drop programs a key: on a panel, its key (or first empty one); in
-// Config, the miniature under the pointer of the panel being edited.
+// A drop on a panel's tab button programs that panel's first empty key, from
+// whatever tab is showing. Favorites and Config hold no keys of their own.
+// `undefined` when the pointer is not on a tab button.
+function tabDropPlace(x, y) {
+  const button = document.elementsFromPoint(x, y).find((item) => item.classList?.contains("tab") && item.dataset.tab);
+  if (!button) return undefined;
+  const tab = button.dataset.tab;
+  if (tab === "favorites" || tab === "config") return { refused: true };
+  const used = new Set(state.buttons.filter((key) => key.tab === tab).map((key) => key.slot));
+  const slot = Array.from({ length: slotsOf(tab) }, (_, index) => index).find((index) => !used.has(index));
+  return { element: button, tab, slot, onTab: true, full: slot === undefined };
+}
+
+// Where a drop programs a key: on a tab button, that panel's first empty key;
+// on a panel, its key (or first empty one); in Config, the miniature under the
+// pointer of the panel being edited.
 function dropPlace(x, y) {
+  const onTab = tabDropPlace(x, y);
+  if (onTab !== undefined) return onTab;
   if (currentTab === "favorites") return null;
   if (currentTab === "config") {
     const element = document.elementsFromPoint(x, y).find((item) => item.classList?.contains("slot") && item.dataset.tab);
@@ -1182,25 +1211,37 @@ function listenToDrops() {
   const scale = () => window.devicePixelRatio || 1;
   const hover = (x, y) => {
     clearDropTargets();
-    dropPlace(x / scale(), y / scale())?.element.classList.add("is-drop-target");
+    const place = dropPlace(x / scale(), y / scale());
+    if (place && !place.full) place.element?.classList.add("is-drop-target");
   };
   const drop = async (x, y, paths, url) => {
     clearDropTargets();
     const place = dropPlace(x / scale(), y / scale());
+    if (place?.refused) {
+      show("Drop on the tab of a panel with keys, not on Favorites or Config.", true);
+      return;
+    }
+    if (place?.full) {
+      show(`Every key on "${tabName(state.tabs.find((tab) => tab.id === place.tab))}" is in use. Clear one in Config first.`, true);
+      return;
+    }
     if (!place) {
       if (currentTab === "config") show("Drop on one of the key miniatures.", true);
       else if (currentTab !== "favorites") show("Every key on this tab is in use. Clear one in Config first.", true);
       return;
     }
     const { tab, slot } = place;
-    if (currentTab === "config") {
+    if (currentTab === "config" && !place.onTab) {
       Object.assign(editing, { tab, slot });
       draft.key = null;
     }
-    if (url) {
-      await run("assign_url", { tab, slot, url }, `Linked key ${slot + 1} to ${url}`);
-    } else {
-      await run("assign_drop", { tab, slot, paths });
+    const done = url
+      ? await run("assign_url", { tab, slot, url }, `Linked key ${slot + 1} to ${url}`)
+      : await run("assign_drop", { tab, slot, paths });
+    // Dropped on a tab button: show the panel that received the key.
+    if (done && place.onTab && currentTab !== tab) {
+      currentTab = tab;
+      render();
     }
   };
 

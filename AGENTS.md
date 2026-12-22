@@ -66,6 +66,8 @@ Every tab but Config and Favorites (which wears a yellow star) can be renamed
 in `[tab_names]` of the config, and an empty name restores the default.
 
 Every key is configurable. A key shows the application icon with its name below.
+A link or shortcut dropped on a tab button goes to that panel's first empty key,
+and the panel is shown.
 
 ## Configuration
 
