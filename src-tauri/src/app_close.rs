@@ -38,7 +38,7 @@ pub fn windows_script(path: &str, remote: bool) -> String {
     let literal = path.replace('\'', "''");
     let close = if remote {
         "$action = New-ScheduledTaskAction -Execute 'taskkill.exe' -Argument \"/IM `\"$name.exe`\"\"\n\
-         $owner = New-ScheduledTaskPrincipal -UserId \"$env:USERDOMAIN\\$env:USERNAME\" -LogonType Interactive\n\
+         $owner = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive\n\
          Register-ScheduledTask -TaskName MacroPadClose -Action $action -Principal $owner -Force | Out-Null\n\
          Start-ScheduledTask -TaskName MacroPadClose\n\
          Start-Sleep -Seconds 2\n\
@@ -48,11 +48,14 @@ pub fn windows_script(path: &str, remote: bool) -> String {
     };
     format!(
         "$ErrorActionPreference = 'Stop'\n\
+         $ProgressPreference = 'SilentlyContinue'\n\
+         try {{\n\
          $target = '{literal}'\n\
          if ($target -like '*.lnk') {{ $target = (New-Object -ComObject WScript.Shell).CreateShortcut($target).TargetPath }}\n\
          $name = [IO.Path]::GetFileNameWithoutExtension($target)\n\
          if (-not $name -or -not (Get-Process -Name $name -ErrorAction SilentlyContinue)) {{ [Console]::Error.WriteLine('{NOT_RUNNING}'); exit 1 }}\n\
-         {close}\n"
+         {close}\n\
+         }} catch {{ [Console]::Error.WriteLine($_.Exception.Message); exit 1 }}\n"
     )
 }
 
@@ -135,7 +138,8 @@ mod tests {
         assert!(here.contains("taskkill /IM \"$name.exe\""), "{here}");
         assert!(!here.contains("ScheduledTask"), "{here}");
         let there = windows_script(r"C:\Windows\notepad.exe", true);
-        assert!(there.contains("-LogonType Interactive"), "{there}");
+        assert!(there.contains("-UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive"), "{there}");
+        assert!(there.contains("} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }"), "{there}");
         assert!(there.contains("Unregister-ScheduledTask -TaskName MacroPadClose"), "{there}");
     }
 
