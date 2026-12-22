@@ -15,10 +15,12 @@ Branch: main (owner's rule: commit and push straight to main). Delivery: single 
 
 - [x] T1 (S1) inline — centred red warning for errors. Commit 7aac7c1.
 - [x] T2 (S5) inline — Mac to Windows SSH. Already set up on the Mac (`Host windows`, key `id_ed25519_windows`); `scp` checked both ways with spaces in names. No change needed.
-- [ ] T3 (S2, S3, S4) inline — press on a key without a program here: a document of the other OS is copied with `scp` (SSH hosts `mac` on Windows, `windows` on the Mac) to the temp folder and opened; a program of the other OS gives the S4 warning.
+- [x] T3 (S2, S3, S4) inline — press on a key without a program here: a document of the other OS is copied with `scp` (SSH hosts `mac` on Windows, `windows` on the Mac) to the temp folder and opened; a program of the other OS gives the S4 warning. Commit c2c07d0.
 
 ## Log
 
 - L1 (2026-12-22) Request: "Qué pasa si en un país. estando en la Mac. Abre una cay. que es un programa The Windows. Me larga abajo un mensaje Como diciendo que este archivo para este sistema o algo así ese mensajito de abajo me gustaría que quede Al centro de la pantalla. Encima de la app. Un poco más grande y a color. dando un aviso Pero se da el otro caso que Una imagen Está alojada en Windows. Le hago clic Desde la Mac y por ese SH tendrías que abrir Porque ese es un archivo que. La MAC los puede No es un archivo exce de ejecución. Un pN gesto. Y lo que tendría que hacer la mat, abrirlo con su propio programa de imágenes y dejar si ver se entiende, dejarlos Y, por supuesto. Y viceversa no. Lo mismo podría darse con los documentos de Word. PPT. Excel. PDF. Aunque estén En el disco de otro sistema. Los visores de. Por ejemplo, si estoy en la mac, lo pueden abrir. Y viceversa, por supuesto."
 - L2 (2026-12-22) Owner: "si te autorizo" (Mac to Windows SSH access).
 - L3 Evidence: Windows sshd running; Mac already logs in to Windows as `jcc` with BatchMode. `scp` in SFTP mode takes Windows paths as `C:/Users/...`; spaced names work both ways.
+- L4 (2026-12-22) The app uses Windows' own OpenSSH, which refused `~/.ssh/config`: the folder inherited Modify rights for two deleted accounts from `C:\Users\Sancho`. Fixed by giving `.ssh` only JCC, SYSTEM and Administrators (undo: `icacls C:\Users\Sancho\.ssh /reset /T`).
+- L5 Evidence: `cargo test` 138 passed on Windows, 131 on the Mac; the ignored test `copies_a_real_file_from_the_other_computer` passed both ways. Version 2026.1222.1244 built on both. Not checked by pressing a real key in the running apps.
