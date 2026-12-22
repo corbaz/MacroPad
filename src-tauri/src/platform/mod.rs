@@ -9,6 +9,7 @@ pub mod capture;
 pub mod recorder;
 pub mod recording_check;
 pub mod github_cli;
+pub mod peer;
 pub mod screen;
 #[cfg(windows)]
 pub mod screens_windows;

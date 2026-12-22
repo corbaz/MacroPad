@@ -89,7 +89,10 @@ wins. Keys, stars, locks, tab names and theme travel; pictures, the enhancer and
 the audio devices stay on each computer. A program key keeps one program per OS
 (`other_os` in the config); on a computer without one it asks for it. Before a
 shared layout replaces the local one, the config is copied to
-`config.before-sync.toml`; `sync.json` remembers the last agreed version. The
+`config.before-sync.toml`; `sync.json` remembers the last agreed version. A key
+whose document (a picture, a PDF, an Office file) is kept on the other computer
+copies it with `scp` (SSH host `mac` on Windows, `windows` on the Mac) and opens
+it here; a program of the other system shows a warning. The
 footer shows "Synced" or the reason it is not. Without a logged-in `gh`
 (`gh auth login`) the app works as before.
 

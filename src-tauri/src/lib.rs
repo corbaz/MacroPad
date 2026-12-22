@@ -4,6 +4,7 @@ mod config;
 mod drop_resolve;
 mod dsp;
 mod platform;
+mod remote_file;
 mod sync;
 mod sync_github;
 mod sync_worker;
@@ -187,30 +188,59 @@ fn get_state(state: tauri::State<'_, Shared>) -> Result<AppState, String> {
     with_app(state, |app| state_of(app))
 }
 
+/// Runs a key. A key made on the other computer whose document is kept there
+/// brings a copy of it and opens it here; the copy runs without holding the
+/// app state, so the panel stays usable.
 #[tauri::command]
-fn press_button(state: tauri::State<'_, Shared>, tab: String, slot: usize) -> Result<(), String> {
-    with_app(state, |app| {
-        let button = app
-            .config
-            .button(&tab, slot)
-            .cloned()
-            .ok_or_else(|| format!("no button is assigned to {tab}/{slot}"))?;
-        match &button.action {
-            Action::Launch { target } if target.trim().is_empty() => {
+async fn press_button(state: tauri::State<'_, Shared>, tab: String, slot: usize) -> Result<(), String> {
+    let shared = state.inner().clone();
+    let fetch = {
+        let mut app = shared.lock().map_err(|_| "internal state unavailable".to_string())?;
+        press(&mut app, &tab, slot)?
+    };
+    let Some((title, os, path)) = fetch else { return Ok(()) };
+    tauri::async_runtime::spawn_blocking(move || {
+        let local = remote_file::local_copy(&std::env::temp_dir().join("MacroPad").join("from the other computer"), &path);
+        platform::peer::fetch(&remote_file::remote_path(&path), &local)
+            .map_err(|e| format!("could not bring \"{title}\" from {}: {e}", remote_file::computer_name(&os)))?;
+        platform::launcher::open(&local.to_string_lossy()).map_err(|e| format!("could not open {}: {e}", local.display()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Does what a key does here. Returns the title, system and path of a
+/// document that must first be copied from the other computer.
+fn press(app: &mut App, tab: &str, slot: usize) -> Result<Option<(String, String, String)>, String> {
+    let button = app
+        .config
+        .button(tab, slot)
+        .cloned()
+        .ok_or_else(|| format!("no button is assigned to {tab}/{slot}"))?;
+    let done = match &button.action {
+        Action::Launch { target } if target.trim().is_empty() => match remote_file::elsewhere(&button.other_os) {
+            remote_file::Elsewhere::Document { os, path } => return Ok(Some((button.title, os, path))),
+            remote_file::Elsewhere::Program { os, .. } => Err(format!(
+                "\"{}\" opens a program of {}, which cannot run on this computer: drop one for this computer on the key or edit it",
+                button.title,
+                remote_file::computer_name(&os)
+            )),
+            remote_file::Elsewhere::Nothing => {
                 Err(format!("\"{}\" has no program on this computer yet: drop one on the key or edit it", button.title))
             }
-            Action::Launch { target } | Action::Url { url: target } => {
-                platform::launcher::open(target).map_err(|e| format!("could not open {target}: {e}"))
-            }
-            Action::VolumeUp => platform::step_volume(&app.audio, 1).map_err(|e| e.to_string()),
-            Action::VolumeDown => platform::step_volume(&app.audio, -1).map_err(|e| e.to_string()),
-            Action::Mute => {
-                let muted = app.audio.state().map_err(|e| e.to_string())?.muted;
-                app.audio.set_muted(!muted).map_err(|e| e.to_string())
-            }
-            Action::Macro { name } => Err(format!("macro {name:?} is not configured yet")),
+        },
+        Action::Launch { target } | Action::Url { url: target } => {
+            platform::launcher::open(target).map_err(|e| format!("could not open {target}: {e}"))
         }
-    })
+        Action::VolumeUp => platform::step_volume(&app.audio, 1).map_err(|e| e.to_string()),
+        Action::VolumeDown => platform::step_volume(&app.audio, -1).map_err(|e| e.to_string()),
+        Action::Mute => {
+            let muted = app.audio.state().map_err(|e| e.to_string())?.muted;
+            app.audio.set_muted(!muted).map_err(|e| e.to_string())
+        }
+        Action::Macro { name } => Err(format!("macro {name:?} is not configured yet")),
+    };
+    done.map(|()| None)
 }
 
 #[tauri::command]
@@ -743,6 +773,29 @@ mod tests {
         assert!(app.config.button("internet", 7).is_none());
         // The new title is saved, not only shown.
         assert_eq!(Config::load(&app.config_path).unwrap().button("internet", 5).unwrap().title, "Gentleman Programming Vods");
+        std::fs::remove_dir_all(app.icons_dir.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn a_document_of_the_other_computer_is_fetched_and_its_program_is_refused() {
+        let mut app = temp_app("elsewhere");
+        let key = |slot: usize, title: &str, path: &str| Button {
+            tab: "system".into(),
+            slot,
+            title: title.into(),
+            icon: None,
+            background: None,
+            favorite: false,
+            locked: false,
+            other_os: [("windows".to_string(), path.to_string())].into(),
+            action: Action::Launch { target: String::new() },
+        };
+        let picture = r"C:\Users\Sancho\Pictures\foto.png";
+        app.config.set_button(key(3, "Foto", picture)).unwrap();
+        app.config.set_button(key(4, "Notepad", r"C:\Windows\System32\notepad.exe")).unwrap();
+        assert_eq!(press(&mut app, "system", 3).unwrap(), Some(("Foto".to_string(), "windows".to_string(), picture.to_string())));
+        let refused = press(&mut app, "system", 4).unwrap_err();
+        assert!(refused.contains("\"Notepad\" opens a program of Windows"), "{refused}");
         std::fs::remove_dir_all(app.icons_dir.parent().unwrap()).ok();
     }
 
