@@ -92,7 +92,10 @@ shared layout replaces the local one, the config is copied to
 `config.before-sync.toml`; `sync.json` remembers the last agreed version. A key
 whose document (a picture, a PDF, an Office file) is kept on the other computer
 copies it with `scp` (SSH host `mac` on Windows, `windows` on the Mac) and opens
-it here; a program of the other system shows a warning. The
+it here; a program of the other system is started on that computer (`open` on the
+Mac, a scheduled task in the owner's session on Windows). Keys made on the other
+computer take the icon or thumbnail it made, read from its config and `icons/`
+over `scp` at start and after a shared layout is taken. The
 footer shows "Synced" or the reason it is not. Without a logged-in `gh`
 (`gh auth login`) the app works as before.
 
