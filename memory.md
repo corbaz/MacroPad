@@ -129,3 +129,24 @@ from the other computer's `icons/`.
   Rust 1.98, Xcode installed, no Node. Repos live under `~/www`.
 - The SSH key and config had inherited permissions that Windows OpenSSH rejected;
   inheritance was removed from those two files on 2026-12-16.
+
+### Herdr on both computers (2026-12-23)
+
+The owner works in Herdr on the Windows HP monitor and on the TV connected to
+the Mac, both 1920x1080. Both apps show the same terminals, which run on
+Windows, and the last computer that touches one sets its size. When the two
+windows do not give the same grid, every switch resizes the terminals and
+their contents end up overlapped or cut off.
+
+- The grid must be 231 columns by 51 rows on both. It was measured there with
+  Herdr's default font and zoom, a 44 px side bar and the window filling the
+  screen.
+- Zoom, side bar width, window size and an open Files or Changes panel change
+  the grid, so keep them the same on both.
+- Herdr stays off the Mac's built-in display: that screen is 16:10 and Retina,
+  has no 1920x1080 mode, and gives another grid (195x49 with the defaults).
+  The owner decided not to tune it. Values that did give 231x51 there, with a
+  1728x1038 window: `zoom` 1.07, `font_size` 11.2, `terminal_line_height`
+  1.106 in `~/.config/herdr-app/settings.json`, and an 80 px side bar.
+- To read a terminal's grid: `herdr-core get <terminal> --json` (`cols`,
+  `rows`).
