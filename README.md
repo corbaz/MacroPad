@@ -33,7 +33,8 @@ system audio.
 1. Install the prerequisites for your system (see the table below).
 2. `git clone https://github.com/corbaz/MacroPad.git && cd MacroPad`
 3. Build: `cargo tauri build` (Windows) or `./scripts/build-mac.sh` (macOS).
-4. Start the built app and click its tray icon.
+4. Start the built app: the panel opens on screen. The tray icon hides it and
+   brings it back.
 
 | System  | Required | Optional |
 | ------- | -------- | -------- |

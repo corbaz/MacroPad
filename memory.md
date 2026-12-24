@@ -120,6 +120,8 @@ from the other computer's `icons/`.
 - Tabs sit in two rows of six with Config last.
 - Each program key has a cross that closes the program if it is open.
 - The panel stays on top, and goes to the tray after a key opens a window here.
+- Starting the app shows the panel on Windows and macOS; it never starts hidden
+  in the tray (2026-12-24).
 
 ## Environment
 

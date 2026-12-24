@@ -1640,9 +1640,8 @@ pub fn run() {
                 }
             });
             sync_worker::start(app.handle().clone(), shared, dir);
-            if std::env::var_os("MACROPAD_SHOW").is_some() {
-                show(app.handle());
-            }
+            // Starting the app opens the panel; only the owner puts it away.
+            show(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

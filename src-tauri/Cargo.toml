@@ -1,6 +1,6 @@
 [package]
 name = "macropad"
-version = "2026.1223.1832"
+version = "2026.1224.1130"
 description = "Stream Deck style launcher pad for Windows and macOS"
 authors = ["Julio Cesar Corbaz"]
 license = "MIT"

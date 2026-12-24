@@ -3,8 +3,9 @@
 ## What this is
 
 MacroPad is a desktop launcher pad for Windows and macOS, inspired by the Elgato
-Stream Deck. It lives in the system tray; a click opens a small floating panel of
-pressable keys that launch installed applications and control system audio.
+Stream Deck. Starting it opens a small floating panel of pressable keys that
+launch installed applications and control system audio; its icon in the system
+tray hides the panel and brings it back.
 
 The UI must look like a physical device: matte dark body, keys recessed in their
 sockets, coloured icons, a key that sinks when pressed. The reference is a
